@@ -331,3 +331,41 @@ impl Instance<'_>{
  assert_eq!(l.get(0),(&m[0] as *const MidiEvent).cast());assert_eq!(l.get(1),(&p[0].0 as *const ParamEvent).cast());assert_eq!(l.get(2),(&m[1] as *const MidiEvent).cast());assert_eq!(l.get(0),(&m[0] as *const MidiEvent).cast());assert!(l.get(3).is_null());
  assert!(!valid_automation(&p,4));assert!(AutomationEvent::new(0,&param,2.).is_none());
 }
+
+/// Prepared stereo node for the offline graph. All audio storage is allocated
+/// before processing; the instance and its module remain on their owner thread.
+pub struct StereoNode<'a>{
+ instance:Instance<'a>,input:[Vec<f32>;2],output:[Vec<f32>;2],latency:u32,
+}
+impl<'a> StereoNode<'a>{
+ pub fn prepare(module:&'a Module,id:&str,rate:f64,block:u32,state:Option<&[u8]>)->Result<Self,String>{
+  let mut instance=module.instantiate(id)?;
+  if let Some(state)=state{instance.load_state(state)?;}
+  instance.activate(rate,block)?;
+  let latency=instance.latency_samples().unwrap_or(0);
+  let input=std::array::from_fn(|_|vec![0.;block as usize]);
+  let output=std::array::from_fn(|_|vec![0.;block as usize]);
+  if !instance.start(){return Err("Plugin start failed".into());}
+  Ok(Self{instance,input,output,latency})
+ }
+ pub fn latency(&self)->u32{self.latency}
+ pub fn is_instrument(&self)->bool{self.instance.inputs==0}
+ /// In-place graph adapter. On plugin error effects retain dry audio and
+ /// instruments produce silence. Caller owns the scheduling of MIDI events.
+ pub fn render(&mut self,frames:&mut [[f32;2]],midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
+  let n=frames.len();
+  if n==0||n>self.input[0].len(){return Err("Invalid graph block size");}
+  for (i,f) in frames.iter().enumerate(){self.input[0][i]=f[0];self.input[1][i]=f[1];}
+  match self.instance.process_automation(&mut self.input,&mut self.output,n,midi,params){
+   Ok(status)=>{for (i,f) in frames.iter_mut().enumerate(){*f=[self.output[0][i],self.output[1][i]];}Ok(status)}
+   Err(e)=>{if self.is_instrument(){frames.fill([0.;2]);}Err(e)}
+  }
+ }
+ pub fn service(&self)->u32{self.instance.service_main_thread()}
+ pub fn snapshot(&mut self)->Result<Vec<u8>,&'static str>{
+  self.instance.stop();
+  let state=self.instance.save_state();
+  if !self.instance.start(){return Err("Plugin restart failed");}
+  state
+ }
+}
