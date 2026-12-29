@@ -89,8 +89,6 @@ unsafe fn request(h:*const Host,bit:u32){let data=unsafe{(*h).data.cast::<Atomic
 unsafe extern "C" fn restart(h:*const Host){unsafe{request(h,1)}}
 unsafe extern "C" fn wake(h:*const Host){unsafe{request(h,2)}}
 unsafe extern "C" fn callback(h:*const Host){unsafe{request(h,4)}}
-unsafe extern "C" fn empty_size(_: *const InputEvents)->u32{0}
-unsafe extern "C" fn empty_get(_: *const InputEvents,_:u32)->*const c_void{std::ptr::null()}
 unsafe extern "C" fn reject_event(_: *const OutputEvents,_:*const c_void)->bool{false}
 /// Single-threaded prototype. The module outlives every instance.
 /// Do not transfer to the audio callback until CLAP thread ownership is implemented.
@@ -133,11 +131,16 @@ impl Instance<'_>{
  pub fn stop(&mut self){if self.running{unsafe{(self.plugin.as_ref().stop)(self.plugin.as_ptr())};self.running=false;}}
  pub fn deactivate(&mut self){self.stop();if self.active{unsafe{(self.plugin.as_ref().deactivate)(self.plugin.as_ptr())};self.active=false;}}
  pub fn process_stereo(&mut self,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize)->Result<i32,&'static str>{
+  self.process_events(input,output,frames,&[])
+ }
+ pub fn process_events(&mut self,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize,midi:&[MidiEvent])->Result<i32,&'static str>{
+  if !valid_midi(midi,frames){return Err("Invalid MIDI events");}
   if !self.running||frames==0||frames>self.max_frames as usize||input.iter().chain(output.iter()).any(|x|x.len()<frames){return Err("Invalid process buffers");}
   let mut ins=input.each_mut().map(|x|x.as_mut_ptr());let mut outs=output.each_mut().map(|x|{x[..frames].fill(0.);x.as_mut_ptr()});
   let ib=AudioBuffer{data32:ins.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
   let mut ob=AudioBuffer{data32:outs.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
-  let events=InputEvents{ctx:std::ptr::null_mut(),size:empty_size,get:empty_get};
+  let mut list=MidiList{events:midi};
+  let events=InputEvents{ctx:(&mut list as *mut MidiList<'_>).cast(),size:midi_size,get:midi_get};
   let out_events=OutputEvents{ctx:std::ptr::null_mut(),push:reject_event};
   let process=Process{steady_time:-1,frames:frames as u32,transport:std::ptr::null(),inputs:if self.inputs==0{std::ptr::null()}else{&ib},outputs:&mut ob,input_count:self.inputs,output_count:1,events:&events,out_events:&out_events};
   let status=unsafe{(self.plugin.as_ref().process)(self.plugin.as_ptr(),&process)};
@@ -146,3 +149,69 @@ impl Instance<'_>{
  }
 }
 impl Drop for Instance<'_>{fn drop(&mut self){self.deactivate();unsafe{(self.plugin.as_ref().destroy)(self.plugin.as_ptr())};}}
+
+#[repr(C)]
+#[derive(Clone,Copy,Debug)]
+struct EventHeader{size:u32,time:u32,space:u16,kind:u16,flags:u32}
+#[repr(C)]
+#[derive(Clone,Copy,Debug)]
+pub struct MidiEvent{header:EventHeader,port:u16,data:[u8;3]}
+impl MidiEvent{
+ pub fn new(time:u32,port:u16,data:[u8;3])->Option<Self>{
+  if !(0x80..=0xef).contains(&data[0])||data[1]>127||data[2]>127{return None;}
+  Some(Self{header:EventHeader{size:std::mem::size_of::<Self>() as u32,time,space:0,kind:10,flags:0},port,data})
+ }
+}
+fn valid_midi(events:&[MidiEvent],frames:usize)->bool{
+ events.len()<=4096&&events.iter().all(|e|(e.header.time as usize)<frames)&&events.windows(2).all(|w|w[0].header.time<=w[1].header.time)
+}
+struct MidiList<'a>{events:&'a [MidiEvent]}
+unsafe extern "C" fn midi_size(e:*const InputEvents)->u32{
+ let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>())};list.events.len() as u32
+}
+unsafe extern "C" fn midi_get(e:*const InputEvents,i:u32)->*const c_void{
+ let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>())};
+ list.events.get(i as usize).map_or(std::ptr::null(),|v|(v as *const MidiEvent).cast())
+}
+#[repr(C)]
+struct OStream{ctx:*mut c_void,write:unsafe extern "C" fn(*const OStream,*const c_void,u64)->i64}
+#[repr(C)]
+struct IStream{ctx:*mut c_void,read:unsafe extern "C" fn(*const IStream,*mut c_void,u64)->i64}
+#[repr(C)]
+struct State{save:unsafe extern "C" fn(*const Plugin,*const OStream)->bool,load:unsafe extern "C" fn(*const Plugin,*const IStream)->bool}
+const STATE_LIMIT:usize=16*1024*1024;
+unsafe extern "C" fn state_write(s:*const OStream,data:*const c_void,n:u64)->i64{
+ let v=unsafe{&mut *((*s).ctx.cast::<Vec<u8>())};
+ let Ok(n)=usize::try_from(n)else{return -1;};
+ if n==0{return 0;}if data.is_null()||n>STATE_LIMIT-v.len(){return -1;}
+ if v.try_reserve(n).is_err(){return -1;}
+ v.extend_from_slice(unsafe{std::slice::from_raw_parts(data.cast::<u8>(),n)});n as i64
+}
+struct StateReader<'a>{bytes:&'a [u8],pos:usize}
+unsafe extern "C" fn state_read(s:*const IStream,data:*mut c_void,n:u64)->i64{
+ let r=unsafe{&mut *((*s).ctx.cast::<StateReader<'_>())};
+ let n=n.min((r.bytes.len()-r.pos) as u64) as usize;
+ if n==0{return 0;}if data.is_null(){return -1;}
+ unsafe{std::ptr::copy_nonoverlapping(r.bytes.as_ptr().add(r.pos),data.cast::<u8>(),n)};r.pos+=n;n as i64
+}
+impl Instance<'_>{
+ fn state_extension(&self)->Option<&State>{unsafe{(self.plugin.as_ref().extension)(self.plugin.as_ptr(),c"clap.state".as_ptr()).cast::<State>().as_ref()}}
+ pub fn save_state(&self)->Result<Vec<u8>,&'static str>{
+  if self.running{return Err("Stop processing before saving");}
+  let state=self.state_extension().ok_or("State extension unavailable")?;
+  let mut bytes=Vec::new();let stream=OStream{ctx:(&mut bytes as *mut Vec<u8>).cast(),write:state_write};
+  if unsafe{(state.save)(self.plugin.as_ptr(),&stream)}{Ok(bytes)}else{Err("State save failed")}
+ }
+ pub fn load_state(&mut self,bytes:&[u8])->Result<(),&'static str>{
+  if self.active||bytes.len()>STATE_LIMIT{return Err("Deactivate before restoring state or reduce state size");}
+  let state=self.state_extension().ok_or("State extension unavailable")?;
+  let mut reader=StateReader{bytes,pos:0};let stream=IStream{ctx:(&mut reader as *mut StateReader<'_>).cast(),read:state_read};
+  if unsafe{(state.load)(self.plugin.as_ptr(),&stream)}{Ok(())}else{Err("State restore failed")}
+ }
+}
+#[test]
+fn midi_validation(){
+ let a=MidiEvent::new(0,0,[0x90,60,100]).unwrap();let b=MidiEvent::new(127,0,[0x80,60,0]).unwrap();
+ assert!(valid_midi(&[a,b],128));assert!(!valid_midi(&[b,a],128));assert!(!valid_midi(&[b],127));
+ assert!(MidiEvent::new(0,0,[0x90,128,100]).is_none());assert_eq!(std::mem::size_of::<MidiEvent>(),24);
+}
