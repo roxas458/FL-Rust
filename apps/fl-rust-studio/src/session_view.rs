@@ -3,6 +3,8 @@ use fl_rust_audio::plugin_host::{Candidate,discover};
 #[derive(Default)]
 pub(super) struct PluginManager{
  open:bool,
+ #[cfg(windows)]
+ owners:Vec<fl_rust_audio::plugin_host::clap::Instance>,
  pub(super) assignments:Vec<fl_rust_audio::plugin_host::project::Assignment>,
  #[cfg(windows)]
  inspected_path:Option<std::path::PathBuf>,
@@ -60,6 +62,9 @@ impl Studio{
     if let Some(a)=launch{if self.save_pattern(){self.send(Command::SessionLaunch(a,4.));}}
    });self.session_open=open;
   }
+  #[cfg(windows)]
+  {self.plugin_manager.owners.retain(|p|p.audio_leased());for p in &self.plugin_manager.owners{p.service_main_thread();}}
+  let mut apply=false;
   let m=&mut self.plugin_manager;
   if let Some(rx)=&m.pending{match rx.try_recv(){
    Ok(v)=>{m.candidates=v;m.pending=None;},
@@ -115,7 +120,7 @@ impl Studio{
     }
    }
    ui.separator();
-   ui.label("Saved assignments (inactive; no native code loaded on project open)");
+   ui.label("Saved assignments (explicit activation required)");
    let mut remove=None;
    for (i,a) in m.assignments.iter_mut().enumerate(){ui.horizontal(|ui|{
      ui.label(format!("{:?}: {}",a.destination,a.plugin_id));
@@ -123,7 +128,42 @@ impl Studio{
      if ui.button("Remove").clicked(){remove=Some(i);}
    });}
    if let Some(i)=remove{m.assignments.remove(i);}
-   ui.small("Assignments are saved with the project. Live audio hosting is not yet connected.");
+   #[cfg(windows)]
+   {if ui.button("Apply plugin graph").clicked(){apply=true;}}
+   ui.small("Bypass and assignment changes take effect after Apply. Applying reloads enabled plugins.");
   });}
+  #[cfg(windows)]
+  if apply{self.apply_plugin_graph();}
+ }
+}
+
+#[cfg(windows)]
+impl Studio{
+ fn apply_plugin_graph(&mut self){
+  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::{Destination,validate}};
+  if self._stream.is_none(){self.status="Audio device unavailable".into();return;}
+  if let Err(e)=validate(&self.plugin_manager.assignments){self.status=e.into();return;}
+  if rfd::MessageDialog::new().set_title("Activate native plugins?").set_description("Enabled CLAP binaries will execute in this process. Continue only if all enabled files are trusted.").set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}
+  let rate=self.meter.rate.load(Ordering::Relaxed) as f64;
+  let mut owners=Vec::new();
+  let mut graph=Box::new(ClapInserts::new());
+  let result=(||->Result<(),String>{
+   let mut modules=std::collections::HashMap::new();
+   for a in self.plugin_manager.assignments.iter().filter(|a|!a.bypass){
+    let path=a.path.canonicalize().map_err(|e|e.to_string())?;
+    let module=if let Some(m)=modules.get(&path){std::rc::Rc::clone(m)}else{
+     let m=std::rc::Rc::new(unsafe{Module::open(&path)}?);modules.insert(path,m.clone());m
+    };
+    let mut instance=module.instantiate(&a.plugin_id)?;
+    if !a.state.is_empty(){instance.load_state(&a.state).map_err(str::to_owned)?;}
+    instance.activate(rate,128)?;
+    let handle=instance.audio_handle().map_err(str::to_owned)?;
+    let attached=match a.destination{Destination::Instrument(ch)=>graph.attach_instrument(ch as usize,handle),Destination::Insert{bus,slot}=>graph.attach_slot(bus as usize,slot as usize,handle)};
+    if !attached{return Err(format!("Incompatible plugin: {}",a.plugin_id));}
+    owners.push(instance);
+   }Ok(())
+  })();
+  if let Err(e)=result{drop(graph);self.status=e;return;}
+  if self.send(Command::PluginGraph(graph)){self.plugin_manager.owners.extend(owners);self.status="Plugin graph queued for activation".into();}
  }
 }

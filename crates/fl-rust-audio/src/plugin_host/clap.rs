@@ -110,6 +110,7 @@ impl Module{
  }
 }
 impl Instance{
+ pub fn audio_leased(&self)->bool{self.lease.load(Ordering::Acquire)}
  pub fn service_main_thread(&self)->u32{
   let flags=self.requests.swap(0,Ordering::Relaxed);
   if flags&4!=0{unsafe{(self.plugin.as_ref().main_thread)(self.plugin.as_ptr())};}
