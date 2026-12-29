@@ -137,19 +137,7 @@ impl Instance<'_>{
   self.process_automation(input,output,frames,midi,&[])
  }
  pub fn process_automation(&mut self,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize,midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
-  if !valid_automation(params,frames){return Err("Invalid automation events");}
-  if !valid_midi(midi,frames){return Err("Invalid MIDI events");}
-  if !self.running||frames==0||frames>self.max_frames as usize||input.iter().chain(output.iter()).any(|x|x.len()<frames){return Err("Invalid process buffers");}
-  let mut ins=input.each_mut().map(|x|x.as_mut_ptr());let mut outs=output.each_mut().map(|x|{x[..frames].fill(0.);x.as_mut_ptr()});
-  let ib=AudioBuffer{data32:ins.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
-  let mut ob=AudioBuffer{data32:outs.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
-  let mut list=MixedList{midi,params,mi:0,pi:0,next:0};
-  let events=InputEvents{ctx:(&mut list as *mut MixedList<'_>).cast(),size:mixed_size,get:mixed_get};
-  let out_events=OutputEvents{ctx:std::ptr::null_mut(),push:reject_event};
-  let process=Process{steady_time:-1,frames:frames as u32,transport:std::ptr::null(),inputs:if self.inputs==0{std::ptr::null()}else{&ib},outputs:&mut ob,input_count:self.inputs,output_count:1,events:&events,out_events:&out_events};
-  let status=unsafe{(self.plugin.as_ref().process)(self.plugin.as_ptr(),&process)};
-  if !(1..=4).contains(&status){for x in output{x[..frames].fill(0.);}return Err("Plugin process failed");}
-  for x in output{for v in &mut x[..frames]{if !v.is_finite(){*v=0.;}}}Ok(status)
+  process_block(self.plugin,self.running,self.max_frames,self.inputs,input,output,frames,midi,params)
  }
 }
 impl Drop for Instance<'_>{fn drop(&mut self){self.deactivate();unsafe{(self.plugin.as_ref().destroy)(self.plugin.as_ptr())};}}
@@ -369,3 +357,58 @@ impl<'a> StereoNode<'a>{
   state
  }
 }
+
+fn process_block(plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize,midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
+  if !valid_automation(params,frames){return Err("Invalid automation events");}
+  if !valid_midi(midi,frames){return Err("Invalid MIDI events");}
+  if !running||frames==0||frames>max_frames as usize||input.iter().chain(output.iter()).any(|x|x.len()<frames){return Err("Invalid process buffers");}
+  let mut ins=input.each_mut().map(|x|x.as_mut_ptr());let mut outs=output.each_mut().map(|x|{x[..frames].fill(0.);x.as_mut_ptr()});
+  let ib=AudioBuffer{data32:ins.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
+  let mut ob=AudioBuffer{data32:outs.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
+  let mut list=MixedList{midi,params,mi:0,pi:0,next:0};
+  let events=InputEvents{ctx:(&mut list as *mut MixedList<'_>).cast(),size:mixed_size,get:mixed_get};
+  let out_events=OutputEvents{ctx:std::ptr::null_mut(),push:reject_event};
+  let process=Process{steady_time:-1,frames:frames as u32,transport:std::ptr::null(),inputs:if inputs==0{std::ptr::null()}else{&ib},outputs:&mut ob,input_count:inputs,output_count:1,events:&events,out_events:&out_events};
+  let status=unsafe{(plugin.as_ref().process)(plugin.as_ptr(),&process)};
+  if !(1..=4).contains(&status){for x in output{x[..frames].fill(0.);}return Err("Plugin process failed");}
+  for x in output{for v in &mut x[..frames]{if !v.is_finite(){*v=0.;}}}Ok(status)
+}
+/// Scoped audio-thread handle. The exclusive borrow keeps the main-thread
+/// instance, host and module alive until the audio handle is returned.
+pub struct AudioHandle<'a>{
+ plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,
+ input:[Vec<f32>;2],output:[Vec<f32>;2],
+ _owner:std::marker::PhantomData<&'a mut ()>,
+}
+// SAFETY: only audio-thread CLAP callbacks are exposed. The owner is exclusively
+// borrowed for the handle lifetime; activation, destruction and host storage
+// remain on the original thread. CLAP requires these callbacks to be movable
+// to the symbolic audio thread, with no concurrent processing.
+unsafe impl Send for AudioHandle<'_>{}
+impl Instance<'_>{
+ /// # Safety
+ /// Caller must stop the handle on the audio thread and drop it before owner reuse; never forget it.
+ pub unsafe fn audio_handle(&mut self)->Result<AudioHandle<'_>,&'static str>{
+  if !self.active||self.running{return Err("Activate and stop instance before transferring audio access");}
+  Ok(AudioHandle{plugin:self.plugin,running:false,max_frames:self.max_frames,inputs:self.inputs,
+   input:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),
+   output:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),_owner:std::marker::PhantomData})
+ }
+}
+impl AudioHandle<'_>{
+ pub fn start(&mut self)->bool{
+  if self.running{return true;}
+  self.running=unsafe{(self.plugin.as_ref().start)(self.plugin.as_ptr())};self.running
+ }
+ pub fn stop(&mut self){if self.running{unsafe{(self.plugin.as_ref().stop)(self.plugin.as_ptr())};self.running=false;}}
+ pub fn reset(&mut self){unsafe{(self.plugin.as_ref().reset)(self.plugin.as_ptr())};}
+ pub fn render(&mut self,frames:&mut [[f32;2]],midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
+  let n=frames.len();if n==0||n>self.max_frames as usize{return Err("Invalid block size");}
+  for (i,f) in frames.iter().enumerate(){self.input[0][i]=f[0];self.input[1][i]=f[1];}
+  match process_block(self.plugin,self.running,self.max_frames,self.inputs,&mut self.input,&mut self.output,n,midi,params){
+   Ok(status)=>{for (i,f) in frames.iter_mut().enumerate(){*f=[self.output[0][i],self.output[1][i]];}Ok(status)}
+   Err(e)=>{if self.inputs==0{frames.fill([0.;2]);}Err(e)}
+  }
+ }
+}
+impl Drop for AudioHandle<'_>{fn drop(&mut self){self.stop();}}
