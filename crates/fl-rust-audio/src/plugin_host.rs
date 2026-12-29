@@ -27,3 +27,5 @@ pub fn discover(roots:&[PathBuf])->Vec<Candidate>{
 pub mod clap;
 
 pub mod graph;
+
+pub mod project;
