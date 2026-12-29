@@ -92,29 +92,31 @@ unsafe extern "C" fn callback(h:*const Host){unsafe{request(h,4)}}
 unsafe extern "C" fn reject_event(_: *const OutputEvents,_:*const c_void)->bool{false}
 /// Single-threaded prototype. The module outlives every instance.
 /// Do not transfer to the audio callback until CLAP thread ownership is implemented.
-pub struct Instance<'a>{
- plugin:NonNull<Plugin>,_module:&'a Module,_host:Box<Host>,requests:Box<AtomicU32>,
+pub struct Instance{
+ plugin:NonNull<Plugin>,_module:std::rc::Rc<Module>,_host:Box<Host>,requests:Box<AtomicU32>,
+ lease:std::sync::Arc<std::sync::atomic::AtomicBool>,
  active:bool,running:bool,max_frames:u32,inputs:u32,
 }
 impl Module{
- pub fn instantiate(&self,id:&str)->Result<Instance<'_>,String>{
+ pub fn instantiate(self:&std::rc::Rc<Self>,id:&str)->Result<Instance,String>{
   let id=CString::new(id).map_err(|_|"Invalid plugin ID")?;
   let mut requests=Box::new(AtomicU32::new(0));
   let host=Box::new(Host{version:Version{major:1,minor:2,revision:0},data:(&mut *requests as *mut AtomicU32).cast(),name:c"FL Rust Studio".as_ptr(),vendor:c"FL Rust Studio".as_ptr(),url:c"https://github.com/roxas458/FL-Rust".as_ptr(),version_text:c"0.8.0-dev".as_ptr(),extension:no_extension,restart,process:wake,callback});
   let create=unsafe{self.factory.as_ref()}.create.ok_or("Missing create_plugin")?;
   let plugin=NonNull::new(unsafe{create(self.factory.as_ptr(),&*host,id.as_ptr())}.cast_mut()).ok_or("Plugin creation failed")?;
-  let instance=Instance{plugin,_module:self,_host:host,requests,active:false,running:false,max_frames:0,inputs:0};
+  let instance=Instance{plugin,_module:self.clone(),_host:host,requests,lease:std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),active:false,running:false,max_frames:0,inputs:0};
   if !unsafe{(plugin.as_ref().init)(plugin.as_ptr())}{return Err("Plugin init failed".into());}
   Ok(instance)
  }
 }
-impl Instance<'_>{
+impl Instance{
  pub fn service_main_thread(&self)->u32{
   let flags=self.requests.swap(0,Ordering::Relaxed);
   if flags&4!=0{unsafe{(self.plugin.as_ref().main_thread)(self.plugin.as_ptr())};}
   flags
  }
  pub fn activate(&mut self,rate:f64,max_frames:u32)->Result<(),String>{
+  if self.lease.load(Ordering::Acquire){return Err("Audio lease outstanding".into());}
   if self.active||!rate.is_finite()||!(8000.0..=384000.0).contains(&rate)||!(1..=8192).contains(&max_frames){return Err("Invalid activation".into());}
   let p=unsafe{self.plugin.as_ref()};
   let ports=unsafe{(p.extension)(self.plugin.as_ptr(),c"clap.audio-ports".as_ptr()).cast::<AudioPorts>().as_ref()}.ok_or("Missing audio ports")?;
@@ -125,11 +127,12 @@ impl Instance<'_>{
   self.active=true;self.max_frames=max_frames;self.inputs=inputs;Ok(())
  }
  pub fn start(&mut self)->bool{
+  if self.lease.load(Ordering::Acquire){return false;}
   if !self.active||self.running{return false;}
   self.running=unsafe{(self.plugin.as_ref().start)(self.plugin.as_ptr())};self.running
  }
  pub fn stop(&mut self){if self.running{unsafe{(self.plugin.as_ref().stop)(self.plugin.as_ptr())};self.running=false;}}
- pub fn deactivate(&mut self){self.stop();if self.active{unsafe{(self.plugin.as_ref().deactivate)(self.plugin.as_ptr())};self.active=false;}}
+ pub fn deactivate(&mut self){if self.lease.load(Ordering::Acquire){return;}self.stop();if self.active{unsafe{(self.plugin.as_ref().deactivate)(self.plugin.as_ptr())};self.active=false;}}
  pub fn process_stereo(&mut self,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize)->Result<i32,&'static str>{
   self.process_events(input,output,frames,&[])
  }
@@ -140,7 +143,20 @@ impl Instance<'_>{
   process_block(self.plugin,self.running,self.max_frames,self.inputs,input,output,frames,midi,params)
  }
 }
-impl Drop for Instance<'_>{fn drop(&mut self){self.deactivate();unsafe{(self.plugin.as_ref().destroy)(self.plugin.as_ptr())};}}
+impl Drop for Instance{fn drop(&mut self){
+ if self.lease.load(Ordering::Acquire){
+  // Fail closed: keep native code and host alive if owner is prematurely dropped.
+  // Normal shutdown returns the audio lease before dropping the owner.
+  std::mem::forget(self._module.clone());
+  let replacement=Box::new(unsafe{std::ptr::read(&*self._host)});
+  let host=std::mem::replace(&mut self._host,replacement);
+  std::mem::forget(host);
+  let requests=std::mem::replace(&mut self.requests,Box::new(AtomicU32::new(0)));
+  std::mem::forget(requests);
+  return;
+ }
+ self.deactivate();unsafe{(self.plugin.as_ref().destroy)(self.plugin.as_ptr())};
+}}
 
 #[repr(C)]
 #[derive(Clone,Copy,Debug)]
@@ -186,10 +202,10 @@ unsafe extern "C" fn state_read(s:*const IStream,data:*mut c_void,n:u64)->i64{
  if n==0{return 0;}if data.is_null(){return -1;}
  unsafe{std::ptr::copy_nonoverlapping(r.bytes.as_ptr().add(r.pos),data.cast::<u8>(),n)};r.pos+=n;n as i64
 }
-impl Instance<'_>{
+impl Instance{
  fn state_extension(&self)->Option<&State>{unsafe{(self.plugin.as_ref().extension)(self.plugin.as_ptr(),c"clap.state".as_ptr()).cast::<State>().as_ref()}}
  pub fn save_state(&self)->Result<Vec<u8>,&'static str>{
-  if self.running{return Err("Stop processing before saving");}
+  if self.running||self.lease.load(Ordering::Acquire){return Err("Stop processing before saving");}
   let state=self.state_extension().ok_or("State extension unavailable")?;
   let mut bytes=Vec::new();let stream=OStream{ctx:(&mut bytes as *mut Vec<u8>).cast(),write:state_write};
   if unsafe{(state.save)(self.plugin.as_ptr(),&stream)}{Ok(bytes)}else{Err("State save failed")}
@@ -232,7 +248,7 @@ fn fixed_text(v:&[c_char])->String{let bytes:Vec<u8>=v.iter().take_while(|&&c|c!
 struct ParamEvent{header:EventHeader,id:u32,cookie:*mut c_void,note_id:i32,port:i16,channel:i16,key:i16,value:f64}
 unsafe extern "C" fn one_size(_: *const InputEvents)->u32{1}
 unsafe extern "C" fn one_get(e:*const InputEvents,i:u32)->*const c_void{if i==0{unsafe{(*e).ctx.cast_const()}}else{std::ptr::null()}}
-impl Instance<'_>{
+impl Instance{
  fn params(&self)->Option<&Params>{unsafe{(self.plugin.as_ref().extension)(self.plugin.as_ptr(),c"clap.params".as_ptr()).cast::<Params>().as_ref()}}
  pub fn parameters(&self)->Vec<Parameter>{
   let Some(p)=self.params()else{return vec![];};let mut out=Vec::new();
@@ -303,7 +319,7 @@ unsafe extern "C" fn mixed_get(e:*const InputEvents,i:u32)->*const c_void{
 }
 #[repr(C)]
 struct Latency{get:unsafe extern "C" fn(*const Plugin)->u32}
-impl Instance<'_>{
+impl Instance{
  /// Query on the main thread while activated; does not yet update mixer PDC.
  pub fn latency_samples(&self)->Option<u32>{
   if !self.active{return None;}
@@ -322,11 +338,11 @@ impl Instance<'_>{
 
 /// Prepared stereo node for the offline graph. All audio storage is allocated
 /// before processing; the instance and its module remain on their owner thread.
-pub struct StereoNode<'a>{
- instance:Instance<'a>,input:[Vec<f32>;2],output:[Vec<f32>;2],latency:u32,
+pub struct StereoNode{
+ instance:Instance,input:[Vec<f32>;2],output:[Vec<f32>;2],latency:u32,
 }
-impl<'a> StereoNode<'a>{
- pub fn prepare(module:&'a Module,id:&str,rate:f64,block:u32,state:Option<&[u8]>)->Result<Self,String>{
+impl StereoNode{
+ pub fn prepare(module:&std::rc::Rc<Module>,id:&str,rate:f64,block:u32,state:Option<&[u8]>)->Result<Self,String>{
   let mut instance=module.instantiate(id)?;
   if let Some(state)=state{instance.load_state(state)?;}
   instance.activate(rate,block)?;
@@ -375,27 +391,27 @@ fn process_block(plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,i
 }
 /// Scoped audio-thread handle. The exclusive borrow keeps the main-thread
 /// instance, host and module alive until the audio handle is returned.
-pub struct AudioHandle<'a>{
+pub struct AudioHandle{
  plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,
  input:[Vec<f32>;2],output:[Vec<f32>;2],
- _owner:std::marker::PhantomData<&'a mut ()>,
+ lease:std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 // SAFETY: only audio-thread CLAP callbacks are exposed. The owner is exclusively
 // borrowed for the handle lifetime; activation, destruction and host storage
 // remain on the original thread. CLAP requires these callbacks to be movable
 // to the symbolic audio thread, with no concurrent processing.
-unsafe impl Send for AudioHandle<'_>{}
-impl Instance<'_>{
+unsafe impl Send for AudioHandle{}
+impl Instance{
  /// # Safety
  /// Caller must stop the handle on the audio thread and drop it before owner reuse; never forget it.
- pub unsafe fn audio_handle(&mut self)->Result<AudioHandle<'_>,&'static str>{
-  if !self.active||self.running{return Err("Activate and stop instance before transferring audio access");}
+ pub fn audio_handle(&mut self)->Result<AudioHandle,&'static str>{
+  if !self.active||self.running||self.lease.swap(true,Ordering::AcqRel){return Err("Activate and stop instance before transferring audio access");}
   Ok(AudioHandle{plugin:self.plugin,running:false,max_frames:self.max_frames,inputs:self.inputs,
    input:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),
-   output:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),_owner:std::marker::PhantomData})
+   output:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),lease:self.lease.clone()})
  }
 }
-impl AudioHandle<'_>{
+impl AudioHandle{
  pub fn is_instrument(&self)->bool{self.inputs==0}
  pub fn start(&mut self)->bool{
   if self.running{return true;}
@@ -412,4 +428,4 @@ impl AudioHandle<'_>{
   }
  }
 }
-impl Drop for AudioHandle<'_>{fn drop(&mut self){self.stop();}}
+impl Drop for AudioHandle{fn drop(&mut self){self.stop();self.lease.store(false,Ordering::Release);}}

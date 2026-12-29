@@ -12,29 +12,29 @@ impl InsertGraph for NoInserts {
     #[inline] fn process_insert(&mut self,_:usize,_:&mut [[f32;2]]){}
 }
 #[cfg(windows)]
-pub struct ClapInserts<'a,'b>{
-    slots:[Option<&'a mut super::clap::AudioHandle<'b>>;33],
-    instruments:[Option<&'a mut super::clap::AudioHandle<'b>>;32],
+pub struct ClapInserts<'a>{
+    slots:[Option<&'a mut super::clap::AudioHandle>;33],
+    instruments:[Option<&'a mut super::clap::AudioHandle>;32],
     held:[[u8;128];32],
     events:[Vec<super::clap::MidiEvent>;32],
     overflow:[bool;32],
     errors:u64,
 }
 #[cfg(windows)]
-impl<'a,'b> ClapInserts<'a,'b>{
+impl<'a> ClapInserts<'a>{
     pub fn new()->Self{Self{slots:std::array::from_fn(|_|None),instruments:std::array::from_fn(|_|None),held:[[0;128];32],events:std::array::from_fn(|_|Vec::new()),overflow:[false;32],errors:0}}
-    pub fn attach(&mut self,bus:usize,node:&'a mut super::clap::AudioHandle<'b>)->bool{
+    pub fn attach(&mut self,bus:usize,node:&'a mut super::clap::AudioHandle)->bool{
         if bus>=33||node.is_instrument(){return false;}
         self.slots[bus]=Some(node);true
     }
-    pub fn attach_instrument(&mut self,ch:usize,node:&'a mut super::clap::AudioHandle<'b>)->bool{
+    pub fn attach_instrument(&mut self,ch:usize,node:&'a mut super::clap::AudioHandle)->bool{
         if ch>=32||!node.is_instrument()||self.instruments[ch].is_some(){return false;}
         self.events[ch]=Vec::with_capacity(4096);self.instruments[ch]=Some(node);true
     }
     pub fn errors(&self)->u64{self.errors}
 }
 #[cfg(windows)]
-impl InsertGraph for ClapInserts<'_,'_>{
+impl InsertGraph for ClapInserts<'_>{
     fn instrument_mask(&self)->u32{
         self.instruments.iter().enumerate().fold(0,|mask,(i,n)|if n.is_some(){mask|(1<<i)}else{mask})
     }
