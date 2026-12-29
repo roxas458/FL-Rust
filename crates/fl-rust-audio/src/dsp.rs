@@ -119,13 +119,32 @@ impl Engine {
     }
     /// Block renderer with externally owned insert nodes. Does not apply scalar PDC.
     pub fn render_with_inserts(&mut self, mut out: &mut [Frame], inserts:&mut impl plugin_host::graph::InsertGraph) {
+        let previous=self.external_instruments;
+        self.external_instruments=inserts.instrument_mask();
         while !out.is_empty() {
             let mut n = 0;
             let mut beats=[None;BLOCK];
             for _ in 0..out.len().min(BLOCK) {
-                let Some(input) = self.generate_buses() else {
+                let Some(mut input) = self.generate_buses() else {
                     break;
                 };
+                let mut mask=self.external_instruments;
+                while mask!=0{
+                    let ch=mask.trailing_zeros() as usize;mask&=mask-1;
+                    let mut held=[0u8;128];
+                    for note in self.poly.iter().flatten(){
+                        if note.ch==ch&&note.remaining>0.&&self.active[ch]{
+                            held[note.key as usize]=((note.velocity*127.).round() as u8).max(1);
+                        }
+                    }
+                    let f=inserts.instrument_frame(ch,&held);
+                    let solo=(0..32).any(|i|self.active[i]&&self.solo[i]);
+                    if self.active[ch]&&!self.muted[ch]&&(!solo||self.solo[ch]){
+                        let voice=&self.voices[ch];let bus=self.routing[ch];
+                        input[bus][0]+=f[0]*voice.smooth_gain*(1.-voice.pan.max(0.));
+                        input[bus][1]+=f[1]*voice.smooth_gain*(1.+voice.pan.min(0.));
+                    }
+                }
                 for (bus, frame) in self.buses.iter_mut().zip(input) {
                     bus.post[n] = frame;
                 }
@@ -141,6 +160,7 @@ impl Engine {
                 out = &mut out[1..];
             }
         }
+        self.external_instruments=previous;
     }
     fn process_block(&mut self, out: &mut [Frame], beats:&[Option<f64>], inserts:&mut impl plugin_host::graph::InsertGraph) {
         let n = out.len();

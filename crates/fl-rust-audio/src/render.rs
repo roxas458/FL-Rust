@@ -17,7 +17,7 @@ impl Engine {
         if self.playing && self.session_mode {self.render_session_step();}
         if self.playing && !self.session_mode && !self.song && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
-                if self.active[i] && self.pattern[i][step] && self.synths[i].is_none() {
+                if self.active[i] && self.pattern[i][step] && self.synths[i].is_none() && self.external_instruments&(1<<i)==0 {
                     voice.phase = 0.0;
                     voice.envelope = 1.0;
                     voice.position = Some(0.0);
@@ -26,7 +26,7 @@ impl Engine {
                 }
             }
             for ch in 0..32 {
-                if self.synths[ch].is_some() && self.pattern[ch][step] {
+                if (self.synths[ch].is_some()||self.external_instruments&(1<<ch)!=0) && self.pattern[ch][step] {
                     self.note_on(ch, 60, 0.8, 15.0 / self.bpm);
                 }
                 for n in self.notes[ch] {
@@ -80,7 +80,7 @@ impl Engine {
                             continue;
                         }
                         if self.patterns[clip.pattern].triggers[ch][local] {
-                            if self.synths[ch].is_some() {
+                            if self.synths[ch].is_some()||self.external_instruments&(1<<ch)!=0 {
                                 self.note_on(ch, 60, 0.8, 15.0 / self.bpm);
                             } else {
                                 let v = &mut self.voices[ch];
@@ -122,7 +122,7 @@ impl Engine {
             let target = if audible { voice.gain } else { 0.0 };
             let alpha = self.smooth_coeff;
             voice.smooth_gain += (target - voice.smooth_gain) * alpha;
-            let frame = if self.synths[i].is_some() {
+            let frame = if self.synths[i].is_some()||self.external_instruments&(1<<i)!=0 {
                 [0.0; 2]
             } else if let Some(sample) = &voice.sample {
                 if let Some(pos) = voice.position {
@@ -190,6 +190,12 @@ impl Engine {
             let Some(mut n) = *slot else {
                 continue;
             };
+            if self.external_instruments&(1<<n.ch)!=0{
+                // Retain expired notes until the graph observes their release.
+                n.remaining-=1./self.sample_rate;
+                *slot=if n.remaining>0.{Some(n)}else{None};
+                continue;
+            }
             let v = &self.voices[n.ch];
             let cfg = v.settings;
             let dt = 1.0 / self.sample_rate;

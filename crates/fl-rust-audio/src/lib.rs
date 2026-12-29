@@ -141,6 +141,7 @@ impl Default for MixerStrip {
     }
 }
 pub struct Engine {
+    external_instruments:u32,
     session_mode:bool,
     session:session::Session,
     session_start:[usize;32],
@@ -214,6 +215,7 @@ impl Engine {
             pattern[0][step] = true;
         }
         Self {
+            external_instruments:0,
             pdc:None,
             automation:vec![],
             session_mode:false,
