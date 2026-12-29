@@ -134,13 +134,17 @@ impl Instance<'_>{
   self.process_events(input,output,frames,&[])
  }
  pub fn process_events(&mut self,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize,midi:&[MidiEvent])->Result<i32,&'static str>{
+  self.process_automation(input,output,frames,midi,&[])
+ }
+ pub fn process_automation(&mut self,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:usize,midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
+  if !valid_automation(params,frames){return Err("Invalid automation events");}
   if !valid_midi(midi,frames){return Err("Invalid MIDI events");}
   if !self.running||frames==0||frames>self.max_frames as usize||input.iter().chain(output.iter()).any(|x|x.len()<frames){return Err("Invalid process buffers");}
   let mut ins=input.each_mut().map(|x|x.as_mut_ptr());let mut outs=output.each_mut().map(|x|{x[..frames].fill(0.);x.as_mut_ptr()});
   let ib=AudioBuffer{data32:ins.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
   let mut ob=AudioBuffer{data32:outs.as_mut_ptr(),data64:std::ptr::null_mut(),channels:2,latency:0,constant_mask:0};
-  let mut list=MidiList{events:midi};
-  let events=InputEvents{ctx:(&mut list as *mut MidiList<'_>).cast(),size:midi_size,get:midi_get};
+  let mut list=MixedList{midi,params,mi:0,pi:0,next:0};
+  let events=InputEvents{ctx:(&mut list as *mut MixedList<'_>).cast(),size:mixed_size,get:mixed_get};
   let out_events=OutputEvents{ctx:std::ptr::null_mut(),push:reject_event};
   let process=Process{steady_time:-1,frames:frames as u32,transport:std::ptr::null(),inputs:if self.inputs==0{std::ptr::null()}else{&ib},outputs:&mut ob,input_count:self.inputs,output_count:1,events:&events,out_events:&out_events};
   let status=unsafe{(self.plugin.as_ref().process)(self.plugin.as_ptr(),&process)};
@@ -272,3 +276,58 @@ impl Instance<'_>{
  }
 }
 #[test]fn fixed_string_is_bounded(){assert_eq!(fixed_text(&[65,66,0,67]),"AB");assert_eq!(fixed_text(&[65,66]),"AB");}
+
+#[repr(transparent)]
+pub struct AutomationEvent(ParamEvent);
+impl AutomationEvent{
+ pub fn new(time:u32,param:&Parameter,value:f64)->Option<Self>{
+  if param.flags&8!=0||!value.is_finite()||!(param.min..=param.max).contains(&value){return None;}
+  let value=if param.flags&1!=0{value.trunc()}else{value};
+  if !(param.min..=param.max).contains(&value){return None;}
+  Some(Self(ParamEvent{header:EventHeader{size:std::mem::size_of::<ParamEvent>() as u32,time,space:0,kind:5,flags:0},id:param.id,cookie:std::ptr::null_mut(),note_id:-1,port:-1,channel:-1,key:-1,value}))
+ }
+}
+fn valid_automation(p:&[AutomationEvent],frames:usize)->bool{
+ p.len()<=4096&&p.iter().all(|e|(e.0.header.time as usize)<frames)&&p.windows(2).all(|w|w[0].0.header.time<=w[1].0.header.time)
+}
+struct MixedList<'a>{midi:&'a [MidiEvent],params:&'a [AutomationEvent],mi:usize,pi:usize,next:usize}
+impl MixedList<'_>{
+ fn get(&mut self,i:usize)->*const c_void{
+  if i>=self.midi.len()+self.params.len(){return std::ptr::null();}
+  if i<self.next{self.mi=0;self.pi=0;self.next=0;}
+  loop{
+   let m=self.midi.get(self.mi);let p=self.params.get(self.pi);
+   let ptr=match (m,p){
+    (Some(m),Some(p)) if m.header.time<p.0.header.time=>{self.mi+=1;(m as *const MidiEvent).cast()},
+    (_,Some(p))=>{self.pi+=1;(&p.0 as *const ParamEvent).cast()},
+    (Some(m),None)=>{self.mi+=1;(m as *const MidiEvent).cast()},
+    _=>return std::ptr::null(),
+   };
+   self.next+=1;if self.next==i+1{return ptr;}
+  }
+ }
+}
+unsafe extern "C" fn mixed_size(e:*const InputEvents)->u32{
+ let list=unsafe{&*((*e).ctx.cast::<MixedList<'_>())};(list.midi.len()+list.params.len()) as u32
+}
+unsafe extern "C" fn mixed_get(e:*const InputEvents,i:u32)->*const c_void{
+ unsafe{(&mut *((*e).ctx.cast::<MixedList<'_>())).get(i as usize)}
+}
+#[repr(C)]
+struct Latency{get:unsafe extern "C" fn(*const Plugin)->u32}
+impl Instance<'_>{
+ /// Query on the main thread while activated; does not yet update mixer PDC.
+ pub fn latency_samples(&self)->Option<u32>{
+  if !self.active{return None;}
+  let ext=unsafe{(self.plugin.as_ref().extension)(self.plugin.as_ptr(),c"clap.latency".as_ptr()).cast::<Latency>().as_ref()}?;
+  Some(unsafe{(ext.get)(self.plugin.as_ptr())})
+ }
+}
+#[test]fn mixed_event_order(){
+ let param=Parameter{id:1,flags:0,name:String::new(),module:String::new(),min:0.,max:1.,default:0.};
+ let p=[AutomationEvent::new(4,&param,0.5).unwrap()];
+ let m=[MidiEvent::new(0,0,[0x90,60,100]).unwrap(),MidiEvent::new(4,0,[0x80,60,0]).unwrap()];
+ let mut l=MixedList{midi:&m,params:&p,mi:0,pi:0,next:0};
+ assert_eq!(l.get(0),(&m[0] as *const MidiEvent).cast());assert_eq!(l.get(1),(&p[0].0 as *const ParamEvent).cast());assert_eq!(l.get(2),(&m[1] as *const MidiEvent).cast());assert_eq!(l.get(0),(&m[0] as *const MidiEvent).cast());assert!(l.get(3).is_null());
+ assert!(!valid_automation(&p,4));assert!(AutomationEvent::new(0,&param,2.).is_none());
+}
