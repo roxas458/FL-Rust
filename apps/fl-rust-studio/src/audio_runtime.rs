@@ -69,6 +69,8 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let mut monitor: Option<(Consumer<[f32;2]>,usize)> = None;
     let mut preview: Option<preview::Frames> = None;
 
+    #[cfg(windows)]
+    let mut plugins:Option<Box<fl_rust_audio::plugin_host::graph::ClapInserts>>=None;
     let error_meter = meter.clone();
     device.build_output_stream(
         config,
@@ -85,6 +87,11 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     break;
                 };
                 match cmd {
+                    #[cfg(windows)]
+                    Command::PluginGraph(mut next)=>{
+                        if let Some(mut old)=plugins.take(){old.stop_all();let _=retired.push(Retired::PluginGraph(old));}
+                        next.start_all();plugins=Some(next);
+                    }
                     Command::SessionMode(v)=>engine.set_session_mode(v),
                     Command::SessionLaunch(a,q)=>engine.launch_scene(a,q),
                     Command::Automation(v)=>{let _=retired.push(Retired::Automation(engine.swap_automation(v)));}
@@ -105,8 +112,11 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                         }
                     }
                     Command::Restore(mut next) => {
+
                         engine.swap_workers(&mut next);
                         let old = std::mem::replace(&mut engine, next);
+                        #[cfg(windows)]
+                        if let Some(mut graph)=plugins.take(){graph.stop_all();let _=retired.push(Retired::EngineAndPlugins(old,graph));continue;}
                         let _ = retired.push(Retired::Engine(old));
                     }
                     Command::Synth(c, s) => {
@@ -208,7 +218,12 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                         engine.set_monitor_frame(*bus,rx.pop().unwrap_or_default());
                         *f=engine.next_frame();
                     }
-                }else{engine.render_block(&mut scratch[..count]);}
+                }else{
+                    #[cfg(windows)]
+                    if let Some(graph)=plugins.as_mut(){engine.render_with_inserts(&mut scratch[..count],graph.as_mut());}else{engine.render_block(&mut scratch[..count]);}
+                    #[cfg(not(windows))]
+                    engine.render_block(&mut scratch[..count]);
+                }
                 if monitor.as_ref().is_some_and(|(rx,_)|rx.is_abandoned()&&rx.is_empty())&&!retired.is_full(){
                     if let Some((old,_))=monitor.take(){let _=retired.push(Retired::Monitor(old));}
                 }

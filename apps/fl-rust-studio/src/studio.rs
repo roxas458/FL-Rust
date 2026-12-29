@@ -300,6 +300,8 @@ impl Studio {
     }
     pub(super) fn send(&mut self, cmd: Command) -> bool {
         if self._stream.is_none() {
+            #[cfg(windows)]
+            if matches!(&cmd,Command::PluginGraph(_)){return false;}
             // Allow offline project edits. Applying a device reconstructs the engine from this model.
             return !matches!(
                 cmd,

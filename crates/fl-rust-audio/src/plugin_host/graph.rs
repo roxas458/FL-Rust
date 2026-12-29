@@ -12,29 +12,36 @@ impl InsertGraph for NoInserts {
     #[inline] fn process_insert(&mut self,_:usize,_:&mut [[f32;2]]){}
 }
 #[cfg(windows)]
-pub struct ClapInserts<'a>{
-    slots:[Option<&'a mut super::clap::AudioHandle>;33],
-    instruments:[Option<&'a mut super::clap::AudioHandle>;32],
+pub struct ClapInserts{
+    slots:[Option<super::clap::AudioHandle>;33],
+    instruments:[Option<super::clap::AudioHandle>;32],
     held:[[u8;128];32],
     events:[Vec<super::clap::MidiEvent>;32],
     overflow:[bool;32],
     errors:u64,
 }
 #[cfg(windows)]
-impl<'a> ClapInserts<'a>{
+impl ClapInserts{
     pub fn new()->Self{Self{slots:std::array::from_fn(|_|None),instruments:std::array::from_fn(|_|None),held:[[0;128];32],events:std::array::from_fn(|_|Vec::new()),overflow:[false;32],errors:0}}
-    pub fn attach(&mut self,bus:usize,node:&'a mut super::clap::AudioHandle)->bool{
+    pub fn attach(&mut self,bus:usize,node:super::clap::AudioHandle)->bool{
         if bus>=33||node.is_instrument(){return false;}
         self.slots[bus]=Some(node);true
     }
-    pub fn attach_instrument(&mut self,ch:usize,node:&'a mut super::clap::AudioHandle)->bool{
+    pub fn attach_instrument(&mut self,ch:usize,node:super::clap::AudioHandle)->bool{
         if ch>=32||!node.is_instrument()||self.instruments[ch].is_some(){return false;}
         self.events[ch]=Vec::with_capacity(4096);self.instruments[ch]=Some(node);true
+    }
+    pub fn start_all(&mut self){
+        for node in self.slots.iter_mut().chain(self.instruments.iter_mut()).flatten(){if !node.start(){self.errors=self.errors.saturating_add(1);}}
+    }
+    pub fn stop_all(&mut self){
+        for node in self.slots.iter_mut().chain(self.instruments.iter_mut()).flatten(){node.stop();}
+        self.held.fill([0;128]);for events in &mut self.events{events.clear();}self.overflow.fill(false);
     }
     pub fn errors(&self)->u64{self.errors}
 }
 #[cfg(windows)]
-impl InsertGraph for ClapInserts<'_>{
+impl InsertGraph for ClapInserts{
     fn instrument_mask(&self)->u32{
         self.instruments.iter().enumerate().fold(0,|mask,(i,n)|if n.is_some(){mask|(1<<i)}else{mask})
     }
@@ -54,14 +61,14 @@ impl InsertGraph for ClapInserts<'_>{
         }
     }
     fn instrument_block(&mut self,ch:usize,frames:&mut [[f32;2]]){
-        let Some(node)=self.instruments[ch].as_deref_mut()else{frames.fill([0.;2]);return;};
+        let Some(node)=self.instruments[ch].as_mut()else{frames.fill([0.;2]);return;};
         if self.overflow[ch]||node.render(frames,&self.events[ch],&[]).is_err(){
             node.reset();self.held[ch]=[0;128];frames.fill([0.;2]);self.errors=self.errors.saturating_add(1);
         }
         self.events[ch].clear();self.overflow[ch]=false;
     }
     fn process_insert(&mut self,bus:usize,frames:&mut [[f32;2]]){
-        if let Some(node)=self.slots.get_mut(bus).and_then(Option::as_deref_mut){
+        if let Some(node)=self.slots.get_mut(bus).and_then(Option::as_mut){
             if node.render(frames,&[],&[]).is_err(){self.errors=self.errors.saturating_add(1);}
         }
     }

@@ -96,6 +96,8 @@ impl Default for Meter {
     }
 }
 enum Command {
+    #[cfg(windows)]
+    PluginGraph(Box<fl_rust_audio::plugin_host::graph::ClapInserts>),
     SessionMode(bool),
     SessionLaunch([Option<fl_rust_audio::session::Launch>;8],f64),
     Automation(Vec<fl_rust_audio::automation::Lane>),
@@ -214,12 +216,16 @@ fn main() -> eframe::Result {
 // Ownership is moved here solely to defer destruction to the UI thread.
 #[allow(dead_code)]
 enum Retired {
+    #[cfg(windows)]
+    PluginGraph(Box<fl_rust_audio::plugin_host::graph::ClapInserts>),
     Automation(Vec<fl_rust_audio::automation::Lane>),
     Monitor(Consumer<[f32;2]>),
     Preview(preview::Frames),
     Streams(Vec<fl_rust_audio::streaming::StreamClip>),
     Pattern(Box<Pattern>),
     Engine(Box<Engine>),
+    #[cfg(windows)]
+    EngineAndPlugins(Box<Engine>,Box<fl_rust_audio::plugin_host::graph::ClapInserts>),
     Sample(Sample),
     Effect(Processor),
 }
