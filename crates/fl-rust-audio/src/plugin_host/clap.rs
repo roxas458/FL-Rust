@@ -215,3 +215,60 @@ fn midi_validation(){
  assert!(valid_midi(&[a,b],128));assert!(!valid_midi(&[b,a],128));assert!(!valid_midi(&[b],127));
  assert!(MidiEvent::new(0,0,[0x90,128,100]).is_none());assert_eq!(std::mem::size_of::<MidiEvent>(),24);
 }
+
+#[repr(C)]
+struct ParamInfo{ id:u32,flags:u32,cookie:*mut c_void,name:[c_char;256],module:[c_char;1024],min:f64,max:f64,default:f64 }
+#[repr(C)]
+struct Params{
+ count:unsafe extern "C" fn(*const Plugin)->u32,
+ info:unsafe extern "C" fn(*const Plugin,u32,*mut ParamInfo)->bool,
+ value:unsafe extern "C" fn(*const Plugin,u32,*mut f64)->bool,
+ to_text:unsafe extern "C" fn(*const Plugin,u32,f64,*mut c_char,u32)->bool,
+ from_text:unsafe extern "C" fn(*const Plugin,u32,*const c_char,*mut f64)->bool,
+ flush:unsafe extern "C" fn(*const Plugin,*const InputEvents,*const OutputEvents),
+}
+#[repr(C)]
+struct NotePortInfo{id:u32,supported:u32,preferred:u32,name:[c_char;256]}
+#[repr(C)]
+struct NotePorts{count:unsafe extern "C" fn(*const Plugin,bool)->u32,get:unsafe extern "C" fn(*const Plugin,u32,bool,*mut NotePortInfo)->bool}
+#[derive(Clone,Debug)]
+pub struct Parameter{pub id:u32,pub flags:u32,pub name:String,pub module:String,pub min:f64,pub max:f64,pub default:f64}
+#[derive(Clone,Debug)]
+pub struct NotePort{pub id:u32,pub supported:u32,pub preferred:u32,pub name:String}
+fn fixed_text(v:&[c_char])->String{let bytes:Vec<u8>=v.iter().take_while(|&&c|c!=0).map(|&c|c as u8).collect();String::from_utf8_lossy(&bytes).into_owned()}
+#[repr(C)]
+struct ParamEvent{header:EventHeader,id:u32,cookie:*mut c_void,note_id:i32,port:i16,channel:i16,key:i16,value:f64}
+unsafe extern "C" fn one_size(_: *const InputEvents)->u32{1}
+unsafe extern "C" fn one_get(e:*const InputEvents,i:u32)->*const c_void{if i==0{unsafe{(*e).ctx.cast_const()}}else{std::ptr::null()}}
+impl Instance<'_>{
+ fn params(&self)->Option<&Params>{unsafe{(self.plugin.as_ref().extension)(self.plugin.as_ptr(),c"clap.params".as_ptr()).cast::<Params>().as_ref()}}
+ pub fn parameters(&self)->Vec<Parameter>{
+  let Some(p)=self.params()else{return vec![];};let mut out=Vec::new();
+  for i in 0..unsafe{(p.count)(self.plugin.as_ptr())}.min(65536){
+   let mut info:ParamInfo=unsafe{std::mem::zeroed()};
+   if !unsafe{(p.info)(self.plugin.as_ptr(),i,&mut info)}||!info.min.is_finite()||!info.max.is_finite()||!info.default.is_finite()||info.min>info.max||!(info.min..=info.max).contains(&info.default){continue;}
+   out.push(Parameter{id:info.id,flags:info.flags,name:fixed_text(&info.name),module:fixed_text(&info.module),min:info.min,max:info.max,default:info.default});
+  }out
+ }
+ pub fn parameter_value(&self,id:u32)->Option<f64>{let p=self.params()?;let mut v=0.;if unsafe{(p.value)(self.plugin.as_ptr(),id,&mut v)}&&v.is_finite(){Some(v)}else{None}}
+ /// Main-thread parameter edit while inactive. Active instances require audio-thread event delivery.
+ pub fn set_parameter(&mut self,id:u32,value:f64)->Result<(),&'static str>{
+  if self.active{return Err("Deactivate before editing parameters");}
+  let info=self.parameters().into_iter().find(|p|p.id==id).ok_or("Unknown parameter")?;
+  if !value.is_finite()||!(info.min..=info.max).contains(&value)||info.flags&8!=0{return Err("Invalid or read-only parameter");}
+  let p=self.params().ok_or("Parameters unavailable")?;
+  let mut event=ParamEvent{header:EventHeader{size:std::mem::size_of::<ParamEvent>() as u32,time:0,space:0,kind:5,flags:0},id,cookie:std::ptr::null_mut(),note_id:-1,port:-1,channel:-1,key:-1,value};
+  let input=InputEvents{ctx:(&mut event as *mut ParamEvent).cast(),size:one_size,get:one_get};
+  let output=OutputEvents{ctx:std::ptr::null_mut(),push:reject_event};
+  unsafe{(p.flush)(self.plugin.as_ptr(),&input,&output)};Ok(())
+ }
+ pub fn note_ports(&self,input:bool)->Vec<NotePort>{
+  let Some(p)=(unsafe{(self.plugin.as_ref().extension)(self.plugin.as_ptr(),c"clap.note-ports".as_ptr()).cast::<NotePorts>().as_ref()})else{return vec![];};
+  let mut out=Vec::new();
+  for i in 0..unsafe{(p.count)(self.plugin.as_ptr(),input)}.min(256){
+   let mut info:NotePortInfo=unsafe{std::mem::zeroed()};
+   if unsafe{(p.get)(self.plugin.as_ptr(),i,input,&mut info)}{out.push(NotePort{id:info.id,supported:info.supported,preferred:info.preferred,name:fixed_text(&info.name)});}
+  }out
+ }
+}
+#[test]fn fixed_string_is_bounded(){assert_eq!(fixed_text(&[65,66,0,67]),"AB");assert_eq!(fixed_text(&[65,66]),"AB");}
