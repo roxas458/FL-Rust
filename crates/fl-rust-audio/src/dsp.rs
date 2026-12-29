@@ -124,8 +124,10 @@ impl Engine {
         while !out.is_empty() {
             let mut n = 0;
             let mut beats=[None;BLOCK];
+            let mut gains=[[0.;2];32];
+            let solo=(0..32).any(|i|self.active[i]&&self.solo[i]);
             for _ in 0..out.len().min(BLOCK) {
-                let Some(mut input) = self.generate_buses() else {
+                let Some(input) = self.generate_buses() else {
                     break;
                 };
                 let mut mask=self.external_instruments;
@@ -137,14 +139,14 @@ impl Engine {
                             held[note.key as usize]=((note.velocity*127.).round() as u8).max(1);
                         }
                     }
-                    let f=inserts.instrument_frame(ch,&held);
-                    let solo=(0..32).any(|i|self.active[i]&&self.solo[i]);
+                    inserts.instrument_notes(ch,n,&held);
                     if self.active[ch]&&!self.muted[ch]&&(!solo||self.solo[ch]){
-                        let voice=&self.voices[ch];let bus=self.routing[ch];
-                        input[bus][0]+=f[0]*voice.smooth_gain*(1.-voice.pan.max(0.));
-                        input[bus][1]+=f[1]*voice.smooth_gain*(1.+voice.pan.min(0.));
+                        let voice=&self.voices[ch];
+                        gains[ch]=[voice.gain*(1.-voice.pan.max(0.)),voice.gain*(1.+voice.pan.min(0.))];
                     }
+
                 }
+                if self.external_instruments!=0{for note in self.poly.iter_mut().flatten(){if self.external_instruments&(1<<note.ch)!=0{note.remaining-=1./self.sample_rate;}}}
                 for (bus, frame) in self.buses.iter_mut().zip(input) {
                     bus.post[n] = frame;
                 }
@@ -152,6 +154,17 @@ impl Engine {
                 n += 1;
             }
             if n > 0 {
+                let mut mask=self.external_instruments;
+                let mut scratch=[[0.;2];BLOCK];
+                while mask!=0{
+                    let ch=mask.trailing_zeros() as usize;mask&=mask-1;
+                    scratch[..n].fill([0.;2]);
+                    inserts.instrument_block(ch,&mut scratch[..n]);
+                    let bus=self.routing[ch];
+                    for (dst,src) in self.buses[bus].post[..n].iter_mut().zip(&scratch[..n]){
+                        dst[0]+=src[0]*gains[ch][0];dst[1]+=src[1]*gains[ch][1];
+                    }
+                }
                 self.process_block(&mut out[..n],&beats[..n],inserts);
                 out = &mut out[n..];
             }

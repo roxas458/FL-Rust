@@ -192,7 +192,7 @@ impl Engine {
             };
             if self.external_instruments&(1<<n.ch)!=0{
                 // Retain expired notes until the graph observes their release.
-                n.remaining-=1./self.sample_rate;
+                // Advance after the graph captures this frame's note state.
                 *slot=if n.remaining>0.{Some(n)}else{None};
                 continue;
             }
