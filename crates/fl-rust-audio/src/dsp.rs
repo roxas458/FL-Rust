@@ -114,7 +114,11 @@ impl Engine {
         };
         Ok(())
     }
-    pub(super) fn mix_blocks(&mut self, mut out: &mut [Frame]) {
+    pub(super) fn mix_blocks(&mut self, out: &mut [Frame]) {
+        self.render_with_inserts(out,&mut plugin_host::graph::NoInserts);
+    }
+    /// Block renderer with externally owned insert nodes. Does not apply scalar PDC.
+    pub fn render_with_inserts(&mut self, mut out: &mut [Frame], inserts:&mut impl plugin_host::graph::InsertGraph) {
         while !out.is_empty() {
             let mut n = 0;
             let mut beats=[None;BLOCK];
@@ -129,7 +133,7 @@ impl Engine {
                 n += 1;
             }
             if n > 0 {
-                self.process_block(&mut out[..n],&beats[..n]);
+                self.process_block(&mut out[..n],&beats[..n],inserts);
                 out = &mut out[n..];
             }
             if n == 0 {
@@ -138,7 +142,7 @@ impl Engine {
             }
         }
     }
-    fn process_block(&mut self, out: &mut [Frame], beats:&[Option<f64>]) {
+    fn process_block(&mut self, out: &mut [Frame], beats:&[Option<f64>], inserts:&mut impl plugin_host::graph::InsertGraph) {
         let n = out.len();
         let cfg = self.config();
         let solo = self.mixer[..32].iter().any(|s| s.solo);
@@ -191,6 +195,7 @@ impl Engine {
                     }
                 }
             }
+            for i in 0..32 {if mask & (1<<i)!=0 {inserts.process_insert(i,&mut self.buses[i].post[..n]);}}
             let mixer = &self.mixer;
             let eq = &self.eq_gain;
             let lanes=&self.automation;
@@ -225,6 +230,7 @@ impl Engine {
                 );
             }
         }
+        inserts.process_insert(32,out);
         for (k,f) in out.iter_mut().enumerate() {
             let strip=Engine::strip_at(self.mixer[32],32,&self.automation,beats[k]);
             *f=self.buses[32].process(*f,strip,self.eq_gain[32],cfg,(&self.automation,32,beats[k])).1.map(|x|x.clamp(-1.,1.));

@@ -25,3 +25,5 @@ pub fn discover(roots:&[PathBuf])->Vec<Candidate>{
 
 #[cfg(windows)]
 pub mod clap;
+
+pub mod graph;

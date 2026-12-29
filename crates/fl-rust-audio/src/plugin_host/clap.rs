@@ -396,6 +396,7 @@ impl Instance<'_>{
  }
 }
 impl AudioHandle<'_>{
+ pub fn is_instrument(&self)->bool{self.inputs==0}
  pub fn start(&mut self)->bool{
   if self.running{return true;}
   self.running=unsafe{(self.plugin.as_ref().start)(self.plugin.as_ptr())};self.running
