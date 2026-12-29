@@ -3,6 +3,10 @@ use fl_rust_audio::plugin_host::{Candidate,discover};
 #[derive(Default)]
 pub(super) struct PluginManager{
  open:bool,
+ #[cfg(windows)]
+ inspected:Vec<fl_rust_audio::plugin_host::clap::PluginInfo>,
+ #[cfg(windows)]
+ inspect_status:String,
  candidates:Vec<Candidate>,
  pending:Option<std::sync::mpsc::Receiver<Vec<Candidate>>>,
 }
@@ -61,8 +65,31 @@ impl Studio{
     }
    }
    if m.pending.is_some(){ui.spinner();}
-   ui.label(format!("{} discovered plugins (loading not implemented)",m.candidates.len()));
-   egui::ScrollArea::vertical().max_height(350.).show(ui,|ui|{for p in &m.candidates{ui.label(format!("{:?}: {}",p.format,p.path.display()));}});
+   ui.label(format!("{} discovered plugins",m.candidates.len()));
+   #[cfg(windows)]
+   let mut inspect=None;
+   egui::ScrollArea::vertical().max_height(350.).show(ui,|ui|{for p in &m.candidates{
+    ui.horizontal(|ui|{
+     ui.label(format!("{:?}: {}",p.format,p.path.display()));
+     #[cfg(windows)]
+     if p.format==fl_rust_audio::plugin_host::Format::Clap&&ui.button("Inspect CLAP").clicked(){inspect=Some(p.path.clone());}
+    });
+   }});
+   #[cfg(windows)]
+   {
+    if let Some(path)=inspect{
+     if rfd::MessageDialog::new().set_title("Load native plugin?").set_description("Inspecting executes native plugin code inside FL Rust Studio. Only continue if you trust this file.").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{
+      m.inspected.clear();
+      match unsafe{fl_rust_audio::plugin_host::clap::Module::open(&path)}{
+       Ok(module)=>{m.inspected=module.plugins();m.inspect_status=format!("{} entries in {}",m.inspected.len(),path.display());}
+       Err(e)=>{m.inspect_status=e;}
+      }
+     }
+    }
+    ui.label(&m.inspect_status);
+    egui::ScrollArea::vertical().id_salt("clap_descriptors").max_height(180.).show(ui,|ui|{for p in &m.inspected{ui.label(&p.name);ui.small(&p.id);}});
+   }
+   ui.small("Inspection only. Audio engine insertion is not yet available.");
   });}
  }
 }
