@@ -23,6 +23,7 @@ impl Studio {
             })
             .collect();
         ProjectFile {
+            plugins:self.plugin_manager.assignments.clone(),
             session_slots:self.session_slots,
             audio: self.media.items.clone(),
             automation:self.automation.clone(),
@@ -159,6 +160,7 @@ impl Studio {
         {
             return Err("Invalid channel metadata".into());
         }
+        fl_rust_audio::plugin_host::project::validate(&p.plugins).map_err(str::to_owned)?;
         if p.session_slots.iter().flatten().flatten().any(|&i|i>=p.patterns.len()){return Err("Invalid session slot".into());}
         if p.format_version != 1
             || !(20.0..=300.0).contains(&p.bpm)
@@ -311,6 +313,7 @@ impl Studio {
         self.disconnect_midi();
         self.media = media::Media::restore(p.audio, path);
         self.tempo_map = p.tempo_map;
+        self.plugin_manager.assignments=p.plugins;
         self.session_slots=p.session_slots;
         self.automation=p.automation;
         self.bpm = p.bpm;

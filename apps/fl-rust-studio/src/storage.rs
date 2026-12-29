@@ -90,6 +90,19 @@ mod tests {
         );
     }
     #[test]
+    fn plugin_assignment_roundtrip(){
+        use fl_rust_audio::plugin_host::project::{Assignment,Destination};
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("plugins.flrust");
+        let mut p=ProjectFile::empty();
+        p.plugins.push(Assignment{destination:Destination::Instrument(3),path:"test.clap".into(),plugin_id:"test".into(),bypass:true,state:vec![1,2,3]});
+        write(&path,p,false).unwrap();
+        let loaded=read(&path).unwrap();
+        assert_eq!(loaded.plugins[0].destination,Destination::Instrument(3));
+        assert_eq!(loaded.plugins[0].state,vec![1,2,3]);
+        assert!(loaded.plugins[0].bypass);
+    }
+    #[test]
     fn rejects_truncated_json() {
         let f = tempfile::NamedTempFile::new().unwrap();
         assert!(read(f.path()).is_err());

@@ -3,6 +3,15 @@ use fl_rust_audio::plugin_host::{Candidate,discover};
 #[derive(Default)]
 pub(super) struct PluginManager{
  open:bool,
+ pub(super) assignments:Vec<fl_rust_audio::plugin_host::project::Assignment>,
+ #[cfg(windows)]
+ inspected_path:Option<std::path::PathBuf>,
+ #[cfg(windows)]
+ target_bus:u8,
+ #[cfg(windows)]
+ target_slot:u8,
+ #[cfg(windows)]
+ target_instrument:bool,
  #[cfg(windows)]
  inspected:Vec<fl_rust_audio::plugin_host::clap::PluginInfo>,
  #[cfg(windows)]
@@ -79,17 +88,42 @@ impl Studio{
    {
     if let Some(path)=inspect{
      if rfd::MessageDialog::new().set_title("Load native plugin?").set_description("Inspecting executes native plugin code inside FL Rust Studio. Only continue if you trust this file.").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{
-      m.inspected.clear();
+      m.inspected.clear();m.inspected_path=None;
       match unsafe{fl_rust_audio::plugin_host::clap::Module::open(&path)}{
-       Ok(module)=>{m.inspected=module.plugins();m.inspect_status=format!("{} entries in {}",m.inspected.len(),path.display());}
+       Ok(module)=>{m.inspected_path=Some(path.clone());m.inspected=module.plugins();m.inspect_status=format!("{} entries in {}",m.inspected.len(),path.display());}
        Err(e)=>{m.inspect_status=e;}
       }
      }
     }
     ui.label(&m.inspect_status);
-    egui::ScrollArea::vertical().id_salt("clap_descriptors").max_height(180.).show(ui,|ui|{for p in &m.inspected{ui.label(&p.name);ui.small(&p.id);}});
+    use fl_rust_audio::plugin_host::project::{Assignment,Destination,validate};
+    ui.checkbox(&mut m.target_instrument,"Instrument (otherwise mixer insert)");
+    let max=if m.target_instrument{31}else{32};
+    m.target_bus=m.target_bus.min(max);
+    ui.add(egui::Slider::new(&mut m.target_bus,0..=max).text("Channel / bus (0-based)"));
+    if !m.target_instrument{ui.add(egui::Slider::new(&mut m.target_slot,0..=9).text("Slot (0-based)"));}
+    let mut add=None;
+    egui::ScrollArea::vertical().id_salt("clap_descriptors").max_height(180.).show(ui,|ui|{for p in &m.inspected{
+      ui.label(&p.name);ui.small(&p.id);
+      if ui.button("Save assignment").clicked(){if let Some(path)=&m.inspected_path{
+        add=Some(Assignment{destination:if m.target_instrument{Destination::Instrument(m.target_bus)}else{Destination::Insert{bus:m.target_bus,slot:m.target_slot}},path:path.clone(),plugin_id:p.id.clone(),bypass:true,state:vec![]});
+      }}
+    }});
+    if let Some(a)=add{
+      if m.assignments.iter().any(|old|old.destination==a.destination){m.inspect_status="Destination already assigned; remove it first".into();}
+      else{m.assignments.push(a);if let Err(e)=validate(&m.assignments){m.assignments.pop();m.inspect_status=e.into();}}
+    }
    }
-   ui.small("Inspection only. Audio engine insertion is not yet available.");
+   ui.separator();
+   ui.label("Saved assignments (inactive; no native code loaded on project open)");
+   let mut remove=None;
+   for (i,a) in m.assignments.iter_mut().enumerate(){ui.horizontal(|ui|{
+     ui.label(format!("{:?}: {}",a.destination,a.plugin_id));
+     ui.checkbox(&mut a.bypass,"Bypass");
+     if ui.button("Remove").clicked(){remove=Some(i);}
+   });}
+   if let Some(i)=remove{m.assignments.remove(i);}
+   ui.small("Assignments are saved with the project. Live audio hosting is not yet connected.");
   });}
  }
 }
