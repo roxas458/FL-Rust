@@ -1,11 +1,35 @@
 use super::*;
 use fl_rust_audio::plugin_host::{Candidate,discover};
+#[cfg(windows)]
+struct PluginOwner{
+ destination:fl_rust_audio::plugin_host::project::Destination,
+ path:std::path::PathBuf,
+ plugin_id:String,
+ instance:fl_rust_audio::plugin_host::clap::Instance,
+}
+#[cfg(windows)]
+struct PluginParameterSet{
+ destination:fl_rust_audio::plugin_host::project::Destination,
+ plugin_id:String,
+ parameters:Vec<fl_rust_audio::plugin_host::clap::Parameter>,
+ values:Vec<f64>,
+}
 #[derive(Default)]
 pub(super) struct PluginManager{
  open:bool,
  #[cfg(windows)]
- owners:Vec<fl_rust_audio::plugin_host::clap::Instance>,
+ owners:Vec<PluginOwner>,
  pub(super) assignments:Vec<fl_rust_audio::plugin_host::project::Assignment>,
+ #[cfg(windows)]
+ parameter_sets:Vec<PluginParameterSet>,
+ #[cfg(windows)]
+ parameter_target:Option<fl_rust_audio::plugin_host::project::Destination>,
+ #[cfg(windows)]
+ parameter_editor_open:bool,
+ #[cfg(windows)]
+ capture_pending:bool,
+ #[cfg(windows)]
+ state_dirty:bool,
  #[cfg(windows)]
  inspected_path:Option<std::path::PathBuf>,
  #[cfg(windows)]
@@ -63,8 +87,18 @@ impl Studio{
    });self.session_open=open;
   }
   #[cfg(windows)]
-  {self.plugin_manager.owners.retain(|p|p.audio_leased());for p in &self.plugin_manager.owners{p.service_main_thread();}}
+  {
+   self.poll_plugin_state_capture();
+   if !self.plugin_manager.capture_pending{
+    self.plugin_manager.owners.retain(|p|p.instance.audio_leased());
+   }
+   for owner in &self.plugin_manager.owners{owner.instance.service_main_thread();}
+  }
   let mut apply=false;
+  #[cfg(windows)]
+  let mut capture=false;
+  #[cfg(windows)]
+  let mut bypass_updates=Vec::new();
   let m=&mut self.plugin_manager;
   if let Some(rx)=&m.pending{match rx.try_recv(){
    Ok(v)=>{m.candidates=v;m.pending=None;},
@@ -124,32 +158,56 @@ impl Studio{
    let mut remove=None;
    for (i,a) in m.assignments.iter_mut().enumerate(){ui.horizontal(|ui|{
      ui.label(format!("{:?}: {}",a.destination,a.plugin_id));
+     let previous=a.bypass;
      ui.checkbox(&mut a.bypass,"Bypass");
+     #[cfg(windows)]
+     if previous!=a.bypass{bypass_updates.push((i,a.destination,previous,a.bypass));}
+     #[cfg(windows)]
+     if ui.button("Parameters").clicked(){m.parameter_target=Some(a.destination);m.parameter_editor_open=true;}
      if ui.button("Remove").clicked(){remove=Some(i);}
    });}
    if let Some(i)=remove{m.assignments.remove(i);}
    #[cfg(windows)]
-   {if ui.button("Apply plugin graph").clicked(){apply=true;}}
-   ui.small("Bypass and assignment changes take effect after Apply. Applying reloads enabled plugins.");
+   {
+    if ui.button("Apply plugin graph").clicked(){apply=true;}
+    if ui.add_enabled(!m.owners.is_empty()&&!m.capture_pending,egui::Button::new("Capture current plugin states")).clicked(){capture=true;}
+   }
+   ui.small("Live Bypass and parameter changes are sent to the audio thread. Capture states briefly suspends the plugin graph, snapshots it on the main thread, then resumes it.");
   });}
   #[cfg(windows)]
-  if apply{self.apply_plugin_graph();}
+  {
+   for (index,destination,previous,bypass) in bypass_updates{
+    let active=self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased());
+    if active&&!self.send(Command::PluginBypass(destination,bypass)){
+     if let Some(a)=self.plugin_manager.assignments.get_mut(index){a.bypass=previous;}
+    }
+   }
+   if capture{
+    if self.send(Command::PluginGraph(Box::new(fl_rust_audio::plugin_host::graph::ClapInserts::new()))){
+     self.plugin_manager.capture_pending=true;
+     self.status="Suspending CLAP graph to capture plugin states…".into();
+    }
+   }
+   if apply{self.apply_plugin_graph();}
+   self.plugin_parameter_editor(ctx);
+  }
  }
 }
 
 #[cfg(windows)]
 impl Studio{
  fn apply_plugin_graph(&mut self){
-  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::{Destination,validate}};
+  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::{Assignment,Destination,validate}};
   if self._stream.is_none(){self.status="Audio device unavailable".into();return;}
   if let Err(e)=validate(&self.plugin_manager.assignments){self.status=e.into();return;}
-  if rfd::MessageDialog::new().set_title("Activate native plugins?").set_description("Enabled CLAP binaries will execute in this process. Continue only if all enabled files are trusted.").set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}
+  if rfd::MessageDialog::new().set_title("Activate native plugins?").set_description("CLAP binaries execute native code inside FL Rust Studio. Continue only if every assigned plugin is trusted.").set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}
   let rate=self.meter.rate.load(Ordering::Relaxed) as f64;
   let mut owners=Vec::new();
+  let mut parameter_sets=Vec::new();
   let mut graph=Box::new(ClapInserts::new());
   let result=(||->Result<(),String>{
    let mut modules=std::collections::HashMap::new();
-   for a in self.plugin_manager.assignments.iter().filter(|a|!a.bypass){
+   for a in &self.plugin_manager.assignments{
     let path=a.path.canonicalize().map_err(|e|e.to_string())?;
     let module=if let Some(m)=modules.get(&path){std::rc::Rc::clone(m)}else{
      let m=std::rc::Rc::new(unsafe{Module::open(&path)}?);modules.insert(path,m.clone());m
@@ -157,13 +215,122 @@ impl Studio{
     let mut instance=module.instantiate(&a.plugin_id)?;
     if !a.state.is_empty(){instance.load_state(&a.state).map_err(str::to_owned)?;}
     instance.activate(rate,128)?;
+    let parameters:Vec<_>=instance.parameters().into_iter().take(512).collect();
+    let values=parameters.iter().map(|p|instance.parameter_value(p.id).unwrap_or(p.default).clamp(p.min,p.max)).collect();
     let handle=instance.audio_handle().map_err(str::to_owned)?;
-    let attached=match a.destination{Destination::Instrument(ch)=>graph.attach_instrument(ch as usize,handle),Destination::Insert{bus,slot}=>graph.attach_slot(bus as usize,slot as usize,handle)};
-    if !attached{return Err(format!("Incompatible plugin: {}",a.plugin_id));}
-    owners.push(instance);
-   }Ok(())
+    let attached=match a.destination{
+     Destination::Instrument(ch)=>graph.attach_instrument(ch as usize,handle),
+     Destination::Insert{bus,slot}=>graph.attach_slot(bus as usize,slot as usize,handle),
+    };
+    if !attached{return Err(format!("Incompatible plugin destination: {}",a.plugin_id));}
+    if !graph.set_bypass(a.destination,a.bypass){return Err(format!("Cannot configure bypass: {}",a.plugin_id));}
+    parameter_sets.push(PluginParameterSet{destination:a.destination,plugin_id:a.plugin_id.clone(),parameters,values});
+    owners.push(PluginOwner{destination:a.destination,path:a.path.clone(),plugin_id:a.plugin_id.clone(),instance});
+   }
+   self.configure_plugin_pdc(&mut graph)?;
+   Ok(())
   })();
   if let Err(e)=result{drop(graph);self.status=e;return;}
-  if self.send(Command::PluginGraph(graph)){self.plugin_manager.owners.extend(owners);self.status="Plugin graph queued for activation".into();}
+  if self.send(Command::PluginGraph(graph)){
+   self.plugin_manager.owners.extend(owners);
+   self.plugin_manager.parameter_sets=parameter_sets;
+   self.plugin_manager.parameter_target=self.plugin_manager.parameter_sets.first().map(|p|p.destination);
+   self.plugin_manager.state_dirty=false;
+   self.status="CLAP graph queued: parameter editor, live bypass and latency compensation enabled".into();
+  }
+ }
+}
+#[cfg(windows)]
+impl Studio{
+ fn configure_plugin_pdc(&self,graph:&mut fl_rust_audio::plugin_host::graph::ClapInserts)->Result<(),String>{
+  let mut edges=[0u32;32];
+  for from in 0..32{for to in 0..32{if self.sends[from][to]>0.0{edges[from]|=1u32<<to;}}}
+  let order=fl_rust_audio::latency::topological_order(edges).ok_or("Mixer send graph contains a cycle")?;
+  if !graph.prepare_pdc(order,edges,self.direct,self.routing){return Err("Cannot prepare plugin latency compensation (PDC) within memory/latency limits".into());}
+  Ok(())
+ }
+ fn poll_plugin_state_capture(&mut self){
+  if !self.plugin_manager.capture_pending||self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased()){return;}
+  let indices={
+   let m=&self.plugin_manager;
+   m.assignments.iter().map(|a|m.owners.iter().rposition(|o|o.destination==a.destination&&o.path==a.path&&o.plugin_id==a.plugin_id).ok_or_else(||format!("Missing live instance for {}",a.plugin_id))).collect::<Result<Vec<_>,_>>()
+  };
+  let indices=match indices{Ok(v)=>v,Err(e)=>{self.plugin_manager.capture_pending=false;self.status=e;return;}};
+  let mut saved=0usize;let mut failures=Vec::new();
+  {
+   let m=&mut self.plugin_manager;
+   let (assignments,owners)=(&mut m.assignments,&m.owners);
+   for (assignment,index) in assignments.iter_mut().zip(indices.iter().copied()){
+    match owners[index].instance.save_state(){
+     Ok(state)=>{assignment.state=state;saved+=1;}
+     Err(error)=>failures.push(format!("{}: {error}",assignment.plugin_id)),
+    }
+   }
+  }
+  let graph_result=(||->Result<Box<fl_rust_audio::plugin_host::graph::ClapInserts>,String>{
+   let mut graph=Box::new(fl_rust_audio::plugin_host::graph::ClapInserts::new());
+   {
+    let m=&mut self.plugin_manager;
+    for (assignment,index) in m.assignments.iter().zip(indices.iter().copied()){
+     let handle=m.owners[index].instance.audio_handle().map_err(str::to_owned)?;
+     let attached=match assignment.destination{
+      fl_rust_audio::plugin_host::project::Destination::Instrument(ch)=>graph.attach_instrument(ch as usize,handle),
+      fl_rust_audio::plugin_host::project::Destination::Insert{bus,slot}=>graph.attach_slot(bus as usize,slot as usize,handle),
+     };
+     if !attached{return Err(format!("Cannot restore plugin {}",assignment.plugin_id));}
+     if !graph.set_bypass(assignment.destination,assignment.bypass){return Err("Cannot restore plugin bypass state".into());}
+    }
+   }
+   self.configure_plugin_pdc(&mut graph)?;
+   Ok(graph)
+  })();
+  let graph=match graph_result{Ok(g)=>g,Err(e)=>{self.plugin_manager.capture_pending=false;self.status=format!("Plugin state captured, but graph restart failed: {e}");return;}};
+  if self.send(Command::PluginGraph(graph)){
+   let keep:std::collections::HashSet<usize>=indices.into_iter().collect();
+   self.plugin_manager.owners=std::mem::take(&mut self.plugin_manager.owners).into_iter().enumerate().filter_map(|(i,o)|keep.contains(&i).then_some(o)).collect();
+   self.plugin_manager.capture_pending=false;
+   self.plugin_manager.state_dirty=!failures.is_empty();
+   self.status=if failures.is_empty(){format!("Captured and restored state for {saved} CLAP plugins")}else{format!("Captured {saved} plugin states; {} plugins do not support state snapshots",failures.len())};
+  }else{
+   self.plugin_manager.capture_pending=false;
+   self.status="Plugin states captured, but the audio queue is full; use Apply plugin graph to resume".into();
+  }
+ }
+ fn plugin_parameter_editor(&mut self,ctx:&egui::Context){
+  if !self.plugin_manager.parameter_editor_open{return;}
+  let title=self.plugin_manager.parameter_target.and_then(|target|self.plugin_manager.parameter_sets.iter().find(|p|p.destination==target).map(|p|format!("CLAP Parameters — {}",p.plugin_id))).unwrap_or_else(||"CLAP Parameter Editor".into());
+  let mut open=self.plugin_manager.parameter_editor_open;
+  let mut changes=Vec::new();
+  egui::Window::new(title).open(&mut open).default_size([520.0,560.0]).show(ctx,|ui|{
+   if let Some(target)=self.plugin_manager.parameter_target{
+    if let Some(set)=self.plugin_manager.parameter_sets.iter_mut().find(|p|p.destination==target){
+     ui.label(format!("{} exposed parameters",set.parameters.len()));
+     egui::ScrollArea::vertical().show(ui,|ui|{
+      for (index,parameter) in set.parameters.iter().enumerate(){
+       if parameter.flags&8!=0{ui.label(format!("{} (read only)",parameter.name));continue;}
+       if (parameter.max-parameter.min).abs()<f64::EPSILON{ui.label(format!("{}: {}",parameter.name,parameter.default));continue;}
+       let old=set.values[index];
+       let mut value=old.clamp(parameter.min,parameter.max);
+       let mut slider=egui::Slider::new(&mut value,parameter.min..=parameter.max).text(&parameter.name);
+       if parameter.flags&1!=0{slider=slider.step_by(1.0);}
+       if ui.add(slider).changed(){
+        if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,value){
+         set.values[index]=value;
+         changes.push((target,event,index,old));
+        }
+       }
+      }
+     });
+    }else{ui.label("Apply the plugin graph to inspect its parameters.");}
+   }else{ui.label("Select Parameters on an assigned plugin.");}
+  });
+  self.plugin_manager.parameter_editor_open=open;
+  for (destination,event,index,previous) in changes{
+   if self.send(Command::PluginParameter(destination,event)){
+    self.plugin_manager.state_dirty=true;
+   }else if let Some(set)=self.plugin_manager.parameter_sets.iter_mut().find(|p|p.destination==destination){
+    if let Some(value)=set.values.get_mut(index){*value=previous;}
+   }
+  }
  }
 }
