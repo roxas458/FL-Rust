@@ -122,8 +122,22 @@ impl ClapInserts{
     }
     /// Prepare all compensation buffers before the graph is transferred to CPAL.
     pub fn prepare_pdc(&mut self,order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->bool{
-        let instrument_latency=std::array::from_fn(|ch|self.instruments[ch].as_ref().map(|node|node.latency_samples()));
-        let Some(plan)=PluginPdc::prepare(instrument_latency,self.insert_latency,order,edges,direct,routes)else{return false;};
+        let instrument_latency=std::array::from_fn(|ch|{
+            (!self.instrument_bypass[ch]).then(||self.instruments[ch].as_ref().map(|node|node.latency_samples())).flatten()
+        });
+        let mut insert_latency=[0u32;33];
+        for bus in 0..33{
+            for slot in 0..10{
+                if !self.bypass[bus][slot]{
+                    if let Some(node)=self.slots[bus][slot].as_ref(){
+                        let Some(total)=insert_latency[bus].checked_add(node.latency_samples())else{return false;};
+                        if total>crate::latency::MAX_LATENCY{return false;}
+                        insert_latency[bus]=total;
+                    }
+                }
+            }
+        }
+        let Some(plan)=PluginPdc::prepare(instrument_latency,insert_latency,order,edges,direct,routes)else{return false;};
         self.replace_pdc(Box::new(plan));true
     }
     /// Swap prebuilt buffers without freeing the previous plan on the audio thread.
