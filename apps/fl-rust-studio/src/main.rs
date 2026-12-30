@@ -99,8 +99,6 @@ enum Command {
     #[cfg(windows)]
     PluginGraph(Box<fl_rust_audio::plugin_host::graph::ClapInserts>),
     #[cfg(windows)]
-    PluginPdc(Box<fl_rust_audio::plugin_host::graph::PluginPdc>),
-    #[cfg(windows)]
     PluginBypass(fl_rust_audio::plugin_host::project::Destination,bool),
     #[cfg(windows)]
     PluginParameter(fl_rust_audio::plugin_host::project::Destination,fl_rust_audio::plugin_host::clap::AutomationEvent),
@@ -226,6 +224,8 @@ fn main() -> eframe::Result {
 enum Retired {
     #[cfg(windows)]
     PluginGraph(Box<fl_rust_audio::plugin_host::graph::ClapInserts>),
+    #[cfg(windows)]
+    PluginPdc(Box<fl_rust_audio::plugin_host::graph::PluginPdc>),
     Automation(Vec<fl_rust_audio::automation::Lane>),
     Monitor(Consumer<[f32;2]>),
     Preview(preview::Frames),
