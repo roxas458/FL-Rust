@@ -456,4 +456,15 @@ fn render_audio(plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,in
   Err(e)=>{if inputs==0{frames.fill([0.;2]);}Err(e)}
  }
 }
-impl Drop for AudioHandle{fn drop(&mut self){self.stop();self.lease.store(false,Ordering::Release);}}
+impl Drop for AudioHandle{
+ fn drop(&mut self){
+  if self.running{
+   // stop_processing is an audio-thread callback. Never call it from an
+   // arbitrary destructor thread; keep the lease set so Instance::drop
+   // fails closed and leaves the plugin/module/host alive rather than
+   // destroying a still-running plugin.
+   return;
+  }
+  self.lease.store(false,Ordering::Release);
+ }
+}
