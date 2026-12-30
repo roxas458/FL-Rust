@@ -145,7 +145,7 @@ impl Studio{
     egui::ScrollArea::vertical().id_salt("clap_descriptors").max_height(180.).show(ui,|ui|{for p in &m.inspected{
       ui.label(&p.name);ui.small(&p.id);
       if ui.button("Save assignment").clicked(){if let Some(path)=&m.inspected_path{
-        add=Some(Assignment{destination:if m.target_instrument{Destination::Instrument(m.target_bus)}else{Destination::Insert{bus:m.target_bus,slot:m.target_slot}},path:path.clone(),plugin_id:p.id.clone(),bypass:true,state:vec![]});
+        add=Some(Assignment{destination:if m.target_instrument{Destination::Instrument(m.target_bus)}else{Destination::Insert{bus:m.target_bus,slot:m.target_slot}},path:path.clone(),plugin_id:p.id.clone(),bypass:true,state:vec![],parameter_values:vec![]});
       }}
     }});
     if let Some(a)=add{
@@ -214,8 +214,13 @@ impl Studio{
     };
     let mut instance=module.instantiate(&a.plugin_id)?;
     if !a.state.is_empty(){instance.load_state(&a.state).map_err(str::to_owned)?;}
-    instance.activate(rate,128)?;
     let parameters:Vec<_>=instance.parameters().into_iter().take(512).collect();
+    for (id,value) in &a.parameter_values{
+     if parameters.iter().any(|p|p.id==*id){
+      instance.set_parameter(*id,*value).map_err(|e|format!("{} parameter {id}: {e}",a.plugin_id))?;
+     }
+    }
+    instance.activate(rate,128)?;
     let values=parameters.iter().map(|p|instance.parameter_value(p.id).unwrap_or(p.default).clamp(p.min,p.max)).collect();
     let handle=instance.audio_handle().map_err(str::to_owned)?;
     let attached=match a.destination{
@@ -311,12 +316,12 @@ impl Studio{
        if (parameter.max-parameter.min).abs()<f64::EPSILON{ui.label(format!("{}: {}",parameter.name,parameter.default));continue;}
        let old=set.values[index];
        let mut value=old.clamp(parameter.min,parameter.max);
-       let mut slider=egui::Slider::new(&mut value,parameter.min..=parameter.max).text(&parameter.name);
+       let mut slider=egui::Slider::new(&mut value,parameter.min..=parameter.max).text(parameter.name.as_str());
        if parameter.flags&1!=0{slider=slider.step_by(1.0);}
        if ui.add(slider).changed(){
         if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,value){
          set.values[index]=value;
-         changes.push((target,event,index,old));
+         changes.push((target,event,index,old,parameter.id,value));
         }
        }
       }
@@ -325,8 +330,12 @@ impl Studio{
    }else{ui.label("Select Parameters on an assigned plugin.");}
   });
   self.plugin_manager.parameter_editor_open=open;
-  for (destination,event,index,previous) in changes{
+  for (destination,event,index,previous,param_id,value) in changes{
    if self.send(Command::PluginParameter(destination,event)){
+    if let Some(assignment)=self.plugin_manager.assignments.iter_mut().find(|a|a.destination==destination){
+     assignment.parameter_values.retain(|(id,_)|*id!=param_id);
+     assignment.parameter_values.push((param_id,value));
+    }
     self.plugin_manager.state_dirty=true;
    }else if let Some(set)=self.plugin_manager.parameter_sets.iter_mut().find(|p|p.destination==destination){
     if let Some(value)=set.values.get_mut(index){*value=previous;}

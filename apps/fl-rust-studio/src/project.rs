@@ -61,6 +61,10 @@ impl Studio {
             self.status = "Import in progress. Save when all clips are visible.".into();
             return;
         }
+        #[cfg(windows)]
+        if self.plugin_manager.state_dirty {
+            self.status = "CLAP parameter values are stored, but plugin-internal state may be newer. Use Capture current plugin states before saving for a complete snapshot.".into();
+        }
         let path = if as_new || self.project_path.is_none() {
             rfd::FileDialog::new()
                 .add_filter("FL Rust project", &["flrust"])

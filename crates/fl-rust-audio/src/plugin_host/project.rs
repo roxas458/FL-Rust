@@ -10,6 +10,8 @@ pub struct Assignment{
  pub plugin_id:String,
  #[serde(default)] pub bypass:bool,
  #[serde(default)] pub state:Vec<u8>,
+ /// Last known values for exposed CLAP parameters, restored before activation.
+ #[serde(default)] pub parameter_values:Vec<(u32,f64)>,
 }
 pub fn validate(assignments:&[Assignment])->Result<(),&'static str>{
  if assignments.len()>362{return Err("Too many plugin assignments");}
@@ -24,6 +26,9 @@ pub fn validate(assignments:&[Assignment])->Result<(),&'static str>{
   if !seen.insert(a.destination){return Err("Duplicate plugin destination");}
   if super::classify(&a.path)!=Some(super::Format::Clap)||a.plugin_id.is_empty()||a.plugin_id.len()>4096||a.plugin_id.contains('\0'){return Err("Invalid CLAP reference");}
   if a.state.len()>16*1024*1024{return Err("Plugin state too large");}
+  if a.parameter_values.len()>512{return Err("Too many stored plugin parameters");}
+  let mut parameter_ids=std::collections::HashSet::new();
+  if a.parameter_values.iter().any(|(id,value)|!value.is_finite()||!parameter_ids.insert(*id)){return Err("Invalid stored plugin parameter values");}
   bytes=bytes.checked_add(a.state.len()).ok_or("State size overflow")?;
   if bytes>64*1024*1024{return Err("Total plugin state too large");}
  }
@@ -32,10 +37,12 @@ pub fn validate(assignments:&[Assignment])->Result<(),&'static str>{
 #[cfg(test)]
 mod tests{
  use super::*;
- fn entry()->Assignment{Assignment{destination:Destination::Instrument(0),path:"test.clap".into(),plugin_id:"test".into(),bypass:false,state:vec![1,2]}}
+ fn entry()->Assignment{Assignment{destination:Destination::Instrument(0),path:"test.clap".into(),plugin_id:"test".into(),bypass:false,state:vec![1,2],parameter_values:vec![(7,0.5)]}}
  #[test]fn validates_assignments(){
   assert!(validate(&[entry()]).is_ok());
   assert!(validate(&[entry(),entry()]).is_err());
   let mut a=entry();a.destination=Destination::Insert{bus:33,slot:0};assert!(validate(&[a]).is_err());
+  let mut a=entry();a.parameter_values=vec![(1,f64::NAN)];assert!(validate(&[a]).is_err());
+  let mut a=entry();a.parameter_values=vec![(1,0.2),(1,0.4)];assert!(validate(&[a]).is_err());
  }
 }
