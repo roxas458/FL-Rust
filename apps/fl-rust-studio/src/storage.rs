@@ -95,11 +95,12 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();
         let path=dir.path().join("plugins.flrust");
         let mut p=ProjectFile::empty();
-        p.plugins.push(Assignment{destination:Destination::Instrument(3),path:"test.clap".into(),plugin_id:"test".into(),bypass:true,state:vec![1,2,3]});
+        p.plugins.push(Assignment{destination:Destination::Instrument(3),path:"test.clap".into(),plugin_id:"test".into(),bypass:true,state:vec![1,2,3],parameter_values:vec![(11,0.75)]});
         write(&path,p,false).unwrap();
         let loaded=read(&path).unwrap();
         assert_eq!(loaded.plugins[0].destination,Destination::Instrument(3));
         assert_eq!(loaded.plugins[0].state,vec![1,2,3]);
+        assert_eq!(loaded.plugins[0].parameter_values,vec![(11,0.75)]);
         assert!(loaded.plugins[0].bypass);
     }
     #[test]

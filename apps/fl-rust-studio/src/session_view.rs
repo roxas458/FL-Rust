@@ -99,6 +99,7 @@ impl Studio{
    }
    for owner in &self.plugin_manager.owners{owner.instance.service_main_thread();}
   }
+  #[cfg(windows)]
   let mut apply=false;
   #[cfg(windows)]
   let mut capture=false;
@@ -165,6 +166,7 @@ impl Studio{
    let mut parameter_target=None;
    for (i,a) in m.assignments.iter_mut().enumerate(){ui.horizontal(|ui|{
      ui.label(format!("{:?}: {}",a.destination,a.plugin_id));
+     #[cfg(windows)]
      let previous=a.bypass;
      ui.checkbox(&mut a.bypass,"Bypass");
      #[cfg(windows)]
@@ -278,6 +280,12 @@ impl Studio{
   }
  }
 }
+impl Studio{
+ pub(super) fn plugin_routing_changed(&mut self){
+  #[cfg(windows)]
+  if !self.plugin_manager.owners.is_empty(){self.plugin_manager.pdc_dirty=true;}
+ }
+}
 #[cfg(windows)]
 impl Studio{
  fn configure_plugin_pdc(&self,graph:&mut fl_rust_audio::plugin_host::graph::ClapInserts)->Result<(),String>{
@@ -286,10 +294,6 @@ impl Studio{
   let order=fl_rust_audio::latency::topological_order(edges).ok_or("Mixer send graph contains a cycle")?;
   if !graph.prepare_pdc(order,edges,self.direct,self.routing){return Err("Cannot prepare plugin latency compensation (PDC) within memory/latency limits".into());}
   Ok(())
- }
- pub(super) fn plugin_routing_changed(&mut self){
-  #[cfg(windows)]
-  if !self.plugin_manager.owners.is_empty(){self.plugin_manager.pdc_dirty=true;}
  }
  #[cfg(windows)]
  fn refresh_plugin_pdc(&mut self){
