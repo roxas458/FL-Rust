@@ -283,7 +283,10 @@ impl Instance{
 #[test]fn fixed_string_is_bounded(){assert_eq!(fixed_text(&[65,66,0,67]),"AB");assert_eq!(fixed_text(&[65,66]),"AB");}
 
 #[repr(transparent)]
+#[derive(Clone,Copy)]
 pub struct AutomationEvent(ParamEvent);
+// SAFETY: the embedded CLAP cookie is always null; the event owns no cross-thread data.
+unsafe impl Send for AutomationEvent {}
 impl AutomationEvent{
  pub fn new(time:u32,param:&Parameter,value:f64)->Option<Self>{
   if param.flags&8!=0||!value.is_finite()||!(param.min..=param.max).contains(&value){return None;}
@@ -291,6 +294,8 @@ impl AutomationEvent{
   if !(param.min..=param.max).contains(&value){return None;}
   Some(Self(ParamEvent{header:EventHeader{size:std::mem::size_of::<ParamEvent>() as u32,time,space:0,kind:5,flags:0},id:param.id,cookie:std::ptr::null_mut(),note_id:-1,port:-1,channel:-1,key:-1,value}))
  }
+ pub fn parameter_id(&self)->u32{self.0.id}
+ fn at_block_start(mut self)->Self{self.0.header.time=0;self}
 }
 fn valid_automation(p:&[AutomationEvent],frames:usize)->bool{
  p.len()<=4096&&p.iter().all(|e|(e.0.header.time as usize)<frames)&&p.windows(2).all(|w|w[0].0.header.time<=w[1].0.header.time)
@@ -393,8 +398,9 @@ fn process_block(plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,i
 /// Scoped audio-thread handle. The exclusive borrow keeps the main-thread
 /// instance, host and module alive until the audio handle is returned.
 pub struct AudioHandle{
- plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,
+ plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,latency:u32,
  input:[Vec<f32>;2],output:[Vec<f32>;2],
+ pending_params:Vec<AutomationEvent>,
  lease:std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 // SAFETY: only audio-thread CLAP callbacks are exposed. The owner is exclusively
@@ -406,27 +412,48 @@ impl Instance{
  /// # Safety
  /// Caller must stop the handle on the audio thread and drop it before owner reuse; never forget it.
  pub fn audio_handle(&mut self)->Result<AudioHandle,&'static str>{
-  if !self.active||self.running||self.lease.swap(true,Ordering::AcqRel){return Err("Activate and stop instance before transferring audio access");}
-  Ok(AudioHandle{plugin:self.plugin,running:false,max_frames:self.max_frames,inputs:self.inputs,
+  if !self.active||self.running||self.lease.load(Ordering::Acquire){return Err("Activate and stop instance before transferring audio access");}
+  let latency=self.latency_samples().unwrap_or(0);
+  if self.lease.swap(true,Ordering::AcqRel){return Err("Audio lease outstanding");}
+  Ok(AudioHandle{plugin:self.plugin,running:false,max_frames:self.max_frames,inputs:self.inputs,latency,
    input:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),
-   output:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),lease:self.lease.clone()})
+   output:std::array::from_fn(|_|vec![0.;self.max_frames as usize]),
+   pending_params:Vec::with_capacity(256),lease:self.lease.clone()})
  }
 }
 impl AudioHandle{
  pub fn is_instrument(&self)->bool{self.inputs==0}
+ pub fn latency_samples(&self)->u32{self.latency}
  pub fn start(&mut self)->bool{
   if self.running{return true;}
   self.running=unsafe{(self.plugin.as_ref().start)(self.plugin.as_ptr())};self.running
  }
  pub fn stop(&mut self){if self.running{unsafe{(self.plugin.as_ref().stop)(self.plugin.as_ptr())};self.running=false;}}
  pub fn reset(&mut self){unsafe{(self.plugin.as_ref().reset)(self.plugin.as_ptr())};}
- pub fn render(&mut self,frames:&mut [[f32;2]],midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
-  let n=frames.len();if n==0||n>self.max_frames as usize{return Err("Invalid block size");}
-  for (i,f) in frames.iter().enumerate(){self.input[0][i]=f[0];self.input[1][i]=f[1];}
-  match process_block(self.plugin,self.running,self.max_frames,self.inputs,&mut self.input,&mut self.output,n,midi,params){
-   Ok(status)=>{for (i,f) in frames.iter_mut().enumerate(){*f=[self.output[0][i],self.output[1][i]];}Ok(status)}
-   Err(e)=>{if self.inputs==0{frames.fill([0.;2]);}Err(e)}
+ /// Queue a parameter update for the next audio block. Repeated edits to the
+ /// same parameter are coalesced; the fixed capacity prevents callback allocation.
+ pub fn queue_parameter(&mut self,event:AutomationEvent)->bool{
+  let event=event.at_block_start();
+  if let Some(old)=self.pending_params.iter_mut().find(|v|v.parameter_id()==event.parameter_id()){
+   *old=event;return true;
   }
+  if self.pending_params.len()==self.pending_params.capacity(){return false;}
+  self.pending_params.push(event);true
+ }
+ pub fn render(&mut self,frames:&mut [[f32;2]],midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
+  render_audio(self.plugin,self.running,self.max_frames,self.inputs,&mut self.input,&mut self.output,frames,midi,params)
+ }
+ pub fn render_queued(&mut self,frames:&mut [[f32;2]],midi:&[MidiEvent])->Result<i32,&'static str>{
+  let result=render_audio(self.plugin,self.running,self.max_frames,self.inputs,&mut self.input,&mut self.output,frames,midi,&self.pending_params);
+  self.pending_params.clear();result
+ }
+}
+fn render_audio(plugin:NonNull<Plugin>,running:bool,max_frames:u32,inputs:u32,input:&mut [Vec<f32>;2],output:&mut [Vec<f32>;2],frames:&mut [[f32;2]],midi:&[MidiEvent],params:&[AutomationEvent])->Result<i32,&'static str>{
+ let n=frames.len();if n==0||n>max_frames as usize{return Err("Invalid block size");}
+ for (i,f) in frames.iter().enumerate(){input[0][i]=f[0];input[1][i]=f[1];}
+ match process_block(plugin,running,max_frames,inputs,input,output,n,midi,params){
+  Ok(status)=>{for (i,f) in frames.iter_mut().enumerate(){*f=[output[0][i],output[1][i]];}Ok(status)}
+  Err(e)=>{if inputs==0{frames.fill([0.;2]);}Err(e)}
  }
 }
 impl Drop for AudioHandle{fn drop(&mut self){self.stop();self.lease.store(false,Ordering::Release);}}

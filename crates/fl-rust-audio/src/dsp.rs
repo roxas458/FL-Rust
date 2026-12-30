@@ -147,8 +147,8 @@ impl Engine {
 
                 }
                 if self.external_instruments!=0{for note in self.poly.iter_mut().flatten(){if self.external_instruments&(1<<note.ch)!=0{note.remaining-=1./self.sample_rate;}}}
-                for (bus, frame) in self.buses.iter_mut().zip(input) {
-                    bus.post[n] = frame;
+                for (i,(bus, frame)) in self.buses.iter_mut().zip(input).enumerate() {
+                    bus.post[n] = if inserts.pdc_enabled(){inserts.pdc_local(i,frame)}else{frame};
                 }
                 beats[n]=if self.song&&self.playing{Some(self.automation_beat)}else{None};
                 n += 1;
@@ -161,6 +161,7 @@ impl Engine {
                     scratch[..n].fill([0.;2]);
                     inserts.instrument_block(ch,&mut scratch[..n]);
                     let bus=self.routing[ch];
+                    if inserts.pdc_enabled(){inserts.pdc_instrument(ch,bus,&mut scratch[..n]);}
                     for (dst,src) in self.buses[bus].post[..n].iter_mut().zip(&scratch[..n]){
                         dst[0]+=src[0]*gains[ch][0];dst[1]+=src[1]*gains[ch][1];
                     }
@@ -212,7 +213,13 @@ impl Engine {
                         };
                         let gain = self.sends[i][j];
                         let sm = &mut self.smooth_sends[i][j];
-                        if cfg.smoothing && *sm != gain {
+                        if inserts.pdc_enabled(){
+                            for (a,b) in dst.post[..n].iter_mut().zip(frames[..n].iter().copied()){
+                                if cfg.smoothing{*sm+=(gain-*sm)*cfg.smooth_coeff;}else{*sm=gain;}
+                                let delayed=inserts.pdc_send(i,j,b);
+                                a[0]+=delayed[0]* *sm;a[1]+=delayed[1]* *sm;
+                            }
+                        }else if cfg.smoothing && *sm != gain {
                             for (a, b) in dst.post[..n].iter_mut().zip(frames) {
                                 *sm += (gain - *sm) * cfg.smooth_coeff;
                                 a[0] += b[0] * *sm;
@@ -256,11 +263,17 @@ impl Engine {
         out.fill([0.; 2]);
         for i in self.send_order {
             if audible & (1 << i) != 0 && self.direct[i] {
-                self.kernel.mix(
-                    out.as_flattened_mut(),
-                    self.buses[i].post[..n].as_flattened(),
-                    1.,
-                );
+                if inserts.pdc_enabled(){
+                    for (dst,src) in out.iter_mut().zip(self.buses[i].post[..n].iter().copied()){
+                        let delayed=inserts.pdc_direct(i,src);dst[0]+=delayed[0];dst[1]+=delayed[1];
+                    }
+                }else{
+                    self.kernel.mix(
+                        out.as_flattened_mut(),
+                        self.buses[i].post[..n].as_flattened(),
+                        1.,
+                    );
+                }
             }
         }
         inserts.process_insert(32,out);
