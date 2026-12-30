@@ -50,7 +50,7 @@ impl Studio {
       let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),80.),egui::Sense::hover());
       let end=l.points.last().unwrap().beat.max(4.);
       let pos=|p:Point|egui::pos2(r.left()+r.width()*(p.beat/end) as f32,r.bottom()-r.height()*(p.value-*range.start())/(*range.end()-*range.start()));
-      for pair in l.points.windows(2){ui.painter().line_segment([pos(pair[0]),pos(pair[1])],egui::Stroke::new(2.,egui::Color32::LIGHT_GREEN));}
+      for pair in l.points.windows(2){ui.painter().line_segment([pos(pair[0]),pos(pair[1])],egui::Stroke::new(2.0_f32,egui::Color32::LIGHT_GREEN));}
       for p in &l.points{ui.painter().circle_filled(pos(*p),3.,egui::Color32::LIGHT_GREEN);}
       ui.separator();
      });

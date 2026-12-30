@@ -83,7 +83,7 @@ impl Studio {
             for (i, v) in peaks.iter().enumerate() {
                 let x = r.left() + r.width() * i as f32 / peaks.len().max(1) as f32;
                 let h = v.abs().min(1.0) * r.height() * 0.5;
-                p.line_segment([egui::pos2(x,r.center().y-h),egui::pos2(x,r.center().y+h)], egui::Stroke::new(1.0,egui::Color32::LIGHT_GREEN));
+                p.line_segment([egui::pos2(x,r.center().y-h),egui::pos2(x,r.center().y+h)], egui::Stroke::new(1.0_f32,egui::Color32::LIGHT_GREEN));
             }
             if let Some(pos) = response.interact_pointer_pos() {
                 let index = (((pos.x-r.left())/r.width().max(1.0)).clamp(0.0,1.0)*n as f32) as usize;
@@ -134,8 +134,8 @@ impl Studio {
                 let bins=&self.audio_editor.spectrum;
                 for (i,v) in bins.iter().enumerate(){
                     let x=r.left()+r.width()*i as f32/bins.len() as f32;
-                    let h=((20.*v.max(0.00001).log10()+100.)/100.).clamp(0.,1.)*r.height();
-                    ui.painter().line_segment([egui::pos2(x,r.bottom()),egui::pos2(x,r.bottom()-h)],egui::Stroke::new(1.,egui::Color32::LIGHT_BLUE));
+                    let h=((20.0_f32*v.max(0.00001).log10()+100.)/100.).clamp(0.,1.)*r.height();
+                    ui.painter().line_segment([egui::pos2(x,r.bottom()),egui::pos2(x,r.bottom()-h)],egui::Stroke::new(1.0_f32,egui::Color32::LIGHT_BLUE));
                 }
                 ui.label("Spectrum: DC to Nyquist, -100 to 0 dB");
             }

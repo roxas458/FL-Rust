@@ -15,6 +15,7 @@ impl InsertGraph for NoInserts {
     #[inline] fn process_insert(&mut self,_:usize,_:&mut [[f32;2]]){}
 }
 /// PDC buffers prepared outside CPAL and swapped into the live graph without allocation.
+#[cfg_attr(not(windows),allow(dead_code))]
 pub struct PluginPdc{
     runtime:Option<crate::latency::Runtime>,
     instrument_delay:[Option<crate::latency::Delay>;32],

@@ -174,14 +174,6 @@ impl MidiEvent{
 fn valid_midi(events:&[MidiEvent],frames:usize)->bool{
  events.len()<=4096&&events.iter().all(|e|(e.header.time as usize)<frames)&&events.windows(2).all(|w|w[0].header.time<=w[1].header.time)
 }
-struct MidiList<'a>{events:&'a [MidiEvent]}
-unsafe extern "C" fn midi_size(e:*const InputEvents)->u32{
- let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>>())};list.events.len() as u32
-}
-unsafe extern "C" fn midi_get(e:*const InputEvents,i:u32)->*const c_void{
- let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>>())};
- list.events.get(i as usize).map_or(std::ptr::null(),|v|(v as *const MidiEvent).cast())
-}
 #[repr(C)]
 struct OStream{ctx:*mut c_void,write:unsafe extern "C" fn(*const OStream,*const c_void,u64)->i64}
 #[repr(C)]

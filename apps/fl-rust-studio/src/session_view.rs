@@ -31,7 +31,7 @@ pub(super) struct PluginManager{
  #[cfg(windows)]
  apply_pending:bool,
  #[cfg(windows)]
- state_dirty:bool,
+ pub(super) state_dirty:bool,
  #[cfg(windows)]
  pdc_dirty:bool,
  #[cfg(windows)]
@@ -170,7 +170,7 @@ impl Studio{
      let previous=a.bypass;
      ui.checkbox(&mut a.bypass,"Bypass");
      #[cfg(windows)]
-     if previous!=a.bypass{bypass_updates.push((i,a.destination,previous,a.bypass));}
+     if previous!=a.bypass{bypass_updates.push((a.destination,previous,a.bypass));}
      #[cfg(windows)]
      if ui.button("Parameters").clicked(){parameter_target=Some(a.destination);}
      if ui.button("Remove").clicked(){remove=Some(i);}
@@ -186,7 +186,7 @@ impl Studio{
   });}
   #[cfg(windows)]
   {
-   for (index,destination,previous,bypass) in bypass_updates{
+   for (destination,previous,bypass) in bypass_updates{
     let active=self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased());
     if active&&!self.send(Command::PluginBypass(destination,bypass)){
      if let Some(a)=self.plugin_manager.assignments.iter_mut().find(|a|a.destination==destination){a.bypass=previous;}
@@ -235,7 +235,7 @@ impl Studio{
   self.build_plugin_graph();
  }
  fn build_plugin_graph(&mut self){
-  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::{Assignment,Destination}};
+  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::Destination};
   let rate=self.meter.rate.load(Ordering::Relaxed) as f64;
   let mut owners=Vec::new();
   let mut parameter_sets=Vec::new();
