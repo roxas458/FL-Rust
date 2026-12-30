@@ -190,7 +190,7 @@ struct IStream{ctx:*mut c_void,read:unsafe extern "C" fn(*const IStream,*mut c_v
 struct State{save:unsafe extern "C" fn(*const Plugin,*const OStream)->bool,load:unsafe extern "C" fn(*const Plugin,*const IStream)->bool}
 const STATE_LIMIT:usize=16*1024*1024;
 unsafe extern "C" fn state_write(s:*const OStream,data:*const c_void,n:u64)->i64{
- let v=unsafe{&mut *((*s).ctx.cast::<Vec<u8>())};
+ let v=unsafe{&mut *((*s).ctx.cast::<Vec<u8>>())};
  let Ok(n)=usize::try_from(n)else{return -1;};
  if n==0{return 0;}if data.is_null()||n>STATE_LIMIT-v.len(){return -1;}
  if v.try_reserve(n).is_err(){return -1;}
@@ -246,6 +246,7 @@ pub struct Parameter{pub id:u32,pub flags:u32,pub name:String,pub module:String,
 pub struct NotePort{pub id:u32,pub supported:u32,pub preferred:u32,pub name:String}
 fn fixed_text(v:&[c_char])->String{let bytes:Vec<u8>=v.iter().take_while(|&&c|c!=0).map(|&c|c as u8).collect();String::from_utf8_lossy(&bytes).into_owned()}
 #[repr(C)]
+#[derive(Clone,Copy)]
 struct ParamEvent{header:EventHeader,id:u32,cookie:*mut c_void,note_id:i32,port:i16,channel:i16,key:i16,value:f64}
 unsafe extern "C" fn one_size(_: *const InputEvents)->u32{1}
 unsafe extern "C" fn one_get(e:*const InputEvents,i:u32)->*const c_void{if i==0{unsafe{(*e).ctx.cast_const()}}else{std::ptr::null()}}
