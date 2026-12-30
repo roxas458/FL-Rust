@@ -98,6 +98,10 @@ impl Default for Meter {
 enum Command {
     #[cfg(windows)]
     PluginGraph(Box<fl_rust_audio::plugin_host::graph::ClapInserts>),
+    #[cfg(windows)]
+    PluginBypass(fl_rust_audio::plugin_host::project::Destination,bool),
+    #[cfg(windows)]
+    PluginParameter(fl_rust_audio::plugin_host::project::Destination,fl_rust_audio::plugin_host::clap::AutomationEvent),
     SessionMode(bool),
     SessionLaunch([Option<fl_rust_audio::session::Launch>;8],f64),
     Automation(Vec<fl_rust_audio::automation::Lane>),

@@ -1,10 +1,30 @@
 //! Feed-forward mixer latency planning. Latencies are reported in samples.
 pub const MAX_LATENCY:u32=65536;
+/// Stable topological order for a 32-bus directed mixer graph.
+pub fn topological_order(edges:[u32;32])->Option<[usize;32]>{
+ let mut indegree=[0u8;32];
+ for mask in edges{
+  let mut bits=mask;
+  while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;indegree[j]=indegree[j].checked_add(1)?;}
+ }
+ let mut order=[0usize;32];let mut used=0u32;
+ for slot in &mut order{
+  let i=(0..32).find(|&i|indegree[i]==0&&used&(1u32<<i)==0)?;
+  *slot=i;used|=1u32<<i;
+  let mut bits=edges[i];
+  while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;indegree[j]-=1;}
+ }
+ Some(order)
+}
 #[derive(Debug,PartialEq,Eq)]
 pub struct Plan {pub input:[u32;32],pub output:[u32;32],pub master:u32}
 impl Plan {
  pub fn build(order:[usize;32],edges:[u32;32],direct:[bool;32],latency:[u32;32])->Option<Self>{
-  let mut seen=0u32;let mut p=Self{input:[0;32],output:[0;32],master:0};
+  Self::build_with_sources(order,edges,direct,latency,[0;32],0)
+ }
+ pub(crate) fn build_with_sources(order:[usize;32],edges:[u32;32],direct:[bool;32],latency:[u32;32],sources:[u32;32],master_latency:u32)->Option<Self>{
+  if sources.iter().any(|&v|v>MAX_LATENCY)||master_latency>MAX_LATENCY{return None;}
+  let mut seen=0u32;let mut p=Self{input:sources,output:[0;32],master:0};
   for i in order{
    if i>=32||seen&(1<<i)!=0||edges[i]&(seen|(1<<i))!=0{return None;}
    seen|=1<<i;
@@ -14,6 +34,8 @@ impl Plan {
    let mut mask=edges[i];
    while mask!=0{let j=mask.trailing_zeros() as usize;mask&=mask-1;p.input[j]=p.input[j].max(p.output[i]);}
   }
+  p.master=p.master.checked_add(master_latency)?;
+  if p.master>MAX_LATENCY{return None;}
   Some(p)
  }
  pub fn send_delay(&self,from:usize,to:usize)->Option<u32>{self.input.get(to)?.checked_sub(*self.output.get(from)?)}
@@ -39,7 +61,10 @@ pub struct Runtime {
 }
 impl Runtime {
  pub fn new(order:[usize;32],edges:[u32;32],direct:[bool;32],latency:[u32;32])->Option<Self>{
-  let p=Plan::build(order,edges,direct,latency)?;
+  Self::new_with_sources(order,edges,direct,latency,[0;32],0)
+ }
+ pub(crate) fn new_with_sources(order:[usize;32],edges:[u32;32],direct:[bool;32],latency:[u32;32],sources:[u32;32],master_latency:u32)->Option<Self>{
+  let p=Plan::build_with_sources(order,edges,direct,latency,sources,master_latency)?;
   let mut budget=0u64;
   let mut make=|n:u32|{budget+=n as u64;if budget>4_000_000{return None;}Delay::new(n)};
   let mut local=Vec::new();let mut outputs=Vec::new();let mut sends=Vec::new();
@@ -67,3 +92,17 @@ impl crate::Engine {
 
 #[cfg(test)]
 #[test] fn rejects_feedback_and_excess_latency(){let order=std::array::from_fn(|i|i);let mut edges=[0;32];edges[1]=1;assert!(Plan::build(order,edges,[true;32],[0;32]).is_none());assert!(Plan::build(order,[0;32],[true;32],[MAX_LATENCY+1;32]).is_none());}
+
+#[cfg(test)]
+#[test] fn source_and_master_latency_are_compensated(){
+ let mut edges=[0;32];edges[0]=1<<1;
+ let mut source=[0;32];source[0]=64;source[1]=16;
+ let p=Plan::build_with_sources(std::array::from_fn(|i|i),edges,[true;32],[0;32],source,32).unwrap();
+ assert_eq!(p.input[0],64);assert_eq!(p.output[0],64);assert_eq!(p.input[1],64);assert_eq!(p.output[1],64);
+ assert_eq!(p.master,96);assert_eq!(p.direct_delay(1),Some(32));
+}
+#[cfg(test)]
+#[test] fn topological_order_rejects_cycles(){
+ let mut edges=[0;32];edges[0]=1;assert!(topological_order(edges).is_none());
+ edges=[0;32];edges[0]=1<<1;assert_eq!(topological_order(edges).unwrap()[..2],[0,1]);
+}

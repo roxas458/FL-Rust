@@ -92,6 +92,16 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                         if let Some(mut old)=plugins.take(){old.stop_all();let _=retired.push(Retired::PluginGraph(old));}
                         next.start_all();plugins=Some(next);
                     }
+                    #[cfg(windows)]
+                    Command::PluginBypass(destination,bypass)=>{
+                        if let Some(graph)=plugins.as_mut(){let _=graph.set_bypass(destination,bypass);}
+                    }
+                    #[cfg(windows)]
+                    Command::PluginParameter(destination,event)=>{
+                        if let Some(graph)=plugins.as_mut(){
+                            if !graph.queue_parameter(destination,event){meter.driver_errors.fetch_add(1,Ordering::Relaxed);}
+                        }
+                    }
                     Command::SessionMode(v)=>engine.set_session_mode(v),
                     Command::SessionLaunch(a,q)=>engine.launch_scene(a,q),
                     Command::Automation(v)=>{let _=retired.push(Retired::Automation(engine.swap_automation(v)));}
