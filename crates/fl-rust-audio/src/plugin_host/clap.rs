@@ -265,6 +265,7 @@ impl Instance{
   if self.active{return Err("Deactivate before editing parameters");}
   let info=self.parameters().into_iter().find(|p|p.id==id).ok_or("Unknown parameter")?;
   if !value.is_finite()||!(info.min..=info.max).contains(&value)||info.flags&8!=0{return Err("Invalid or read-only parameter");}
+  let value=if info.flags&1!=0{value.trunc()}else{value};
   let p=self.params().ok_or("Parameters unavailable")?;
   let mut event=ParamEvent{header:EventHeader{size:std::mem::size_of::<ParamEvent>() as u32,time:0,space:0,kind:5,flags:0},id,cookie:std::ptr::null_mut(),note_id:-1,port:-1,channel:-1,key:-1,value};
   let input=InputEvents{ctx:(&mut event as *mut ParamEvent).cast(),size:one_size,get:one_get};

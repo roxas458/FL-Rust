@@ -187,7 +187,9 @@ impl Studio{
    for (index,destination,previous,bypass) in bypass_updates{
     let active=self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased());
     if active&&!self.send(Command::PluginBypass(destination,bypass)){
-     if let Some(a)=self.plugin_manager.assignments.get_mut(index){a.bypass=previous;}
+     if let Some(a)=self.plugin_manager.assignments.iter_mut().find(|a|a.destination==destination){a.bypass=previous;}
+    }else if active{
+     self.plugin_manager.pdc_dirty=true;
     }
    }
    if capture{
@@ -259,7 +261,7 @@ impl Studio{
      Destination::Insert{bus,slot}=>graph.attach_slot(bus as usize,slot as usize,handle),
     };
     if !attached{return Err(format!("Incompatible plugin destination: {}",a.plugin_id));}
-    if !graph.set_bypass(a.destination,a.bypass){return Err(format!("Cannot configure bypass: {}",a.plugin_id));}
+    if !graph.set_initial_bypass(a.destination,a.bypass){return Err(format!("Cannot configure bypass: {}",a.plugin_id));}
     parameter_sets.push(PluginParameterSet{destination:a.destination,plugin_id:a.plugin_id.clone(),parameters,values});
     owners.push(PluginOwner{destination:a.destination,path:a.path.clone(),plugin_id:a.plugin_id.clone(),instance});
    }
@@ -296,7 +298,8 @@ impl Studio{
   let mut insert_latency=[0u32;33];
   for i in 0..self.plugin_manager.owners.len(){
    let owner=&self.plugin_manager.owners[i];
-   if self.plugin_manager.owners[i+1..].iter().any(|later|later.destination==owner.destination){continue;}
+   let Some(assignment)=self.plugin_manager.assignments.iter().find(|a|a.destination==owner.destination)else{continue;};
+   if assignment.bypass||self.plugin_manager.owners[i+1..].iter().any(|later|later.destination==owner.destination){continue;}
    let latency=owner.instance.latency_samples().unwrap_or(0);
    match owner.destination{
     fl_rust_audio::plugin_host::project::Destination::Instrument(ch)=>instrument_latency[ch as usize]=Some(latency),
@@ -343,7 +346,7 @@ impl Studio{
       fl_rust_audio::plugin_host::project::Destination::Insert{bus,slot}=>graph.attach_slot(bus as usize,slot as usize,handle),
      };
      if !attached{return Err(format!("Cannot restore plugin {}",assignment.plugin_id));}
-     if !graph.set_bypass(assignment.destination,assignment.bypass){return Err("Cannot restore plugin bypass state".into());}
+     if !graph.set_initial_bypass(assignment.destination,assignment.bypass){return Err("Cannot restore plugin bypass state".into());}
     }
    }
    self.configure_plugin_pdc(&mut graph)?;

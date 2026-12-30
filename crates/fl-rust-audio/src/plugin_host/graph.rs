@@ -79,6 +79,21 @@ impl ClapInserts{
         self.events[ch]=Vec::with_capacity(4096);
         self.instruments[ch]=Some(node);true
     }
+    /// Configure a fresh graph before ownership moves to CPAL; no plugin callbacks.
+    pub fn set_initial_bypass(&mut self,destination:super::project::Destination,bypass:bool)->bool{
+        match destination{
+            super::project::Destination::Instrument(ch)=>{
+                let ch=ch as usize;if ch>=32||self.instruments[ch].is_none(){return false;}
+                self.instrument_bypass[ch]=bypass;true
+            }
+            super::project::Destination::Insert{bus,slot}=>{
+                let (bus,slot)=(bus as usize,slot as usize);
+                if bus>=33||slot>=10||self.slots[bus][slot].is_none(){return false;}
+                self.bypass[bus][slot]=bypass;true
+            }
+        }
+    }
+    /// Called only by the CPAL callback: reset is an audio-thread CLAP operation.
     pub fn set_bypass(&mut self,destination:super::project::Destination,bypass:bool)->bool{
         match destination{
             super::project::Destination::Instrument(ch)=>{
