@@ -20,24 +20,26 @@ pub struct PluginPdc{
     instrument_delay:[Option<crate::latency::Delay>;32],
 }
 impl PluginPdc{
-    pub fn prepare(instrument_latency:[u32;32],insert_latency:[u32;33],order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->Option<Self>{
+    pub fn prepare(instrument_latency:[Option<u32>;32],insert_latency:[u32;33],order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->Option<Self>{
         let mut sources=[0u32;32];
         for ch in 0..32{
             let bus=routes[ch];if bus>=32{return None;}
-            sources[bus]=sources[bus].max(instrument_latency[ch]);
+            if let Some(latency)=instrument_latency[ch]{sources[bus]=sources[bus].max(latency);}
         }
-        let active=instrument_latency.iter().any(|&v|v!=0)||insert_latency.iter().any(|&v|v!=0);
+        let active=instrument_latency.iter().flatten().any(|&v|v!=0)||insert_latency.iter().any(|&v|v!=0);
         let mut runtime=None;
         let mut delays=std::array::from_fn(|_|None);
         if active{
             let p=crate::latency::Runtime::new_with_sources(order,edges,direct,std::array::from_fn(|i|insert_latency[i]),sources,insert_latency[32])?;
             let mut instrument_frames=0usize;
             for ch in 0..32{
-                let delay=sources[routes[ch]].checked_sub(instrument_latency[ch])?;
-                instrument_frames=instrument_frames.checked_add(delay as usize)?;
-                delays[ch]=crate::latency::Delay::new(delay);
+                if let Some(latency)=instrument_latency[ch]{
+                    let delay=sources[routes[ch]].checked_sub(latency)?;
+                    instrument_frames=instrument_frames.checked_add(delay as usize)?;
+                    delays[ch]=crate::latency::Delay::new(delay);
+                }
             }
-            if p.delay_frames().checked_add(instrument_frames)?>4_000_000{return None;}
+            if p.delay_frames().checked_add(instrument_frames)? > 4_000_000{return None;}
             runtime=Some(p);
         }
         Some(Self{runtime,instrument_delay:delays})
@@ -105,7 +107,7 @@ impl ClapInserts{
     }
     /// Prepare all compensation buffers before the graph is transferred to CPAL.
     pub fn prepare_pdc(&mut self,order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->bool{
-        let instrument_latency=std::array::from_fn(|ch|self.instruments[ch].as_ref().map_or(0,|node|node.latency_samples()));
+        let instrument_latency=std::array::from_fn(|ch|self.instruments[ch].as_ref().map(|node|node.latency_samples()));
         let Some(plan)=PluginPdc::prepare(instrument_latency,self.insert_latency,order,edges,direct,routes)else{return false;};
         self.replace_pdc(Box::new(plan));true
     }

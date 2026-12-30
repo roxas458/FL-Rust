@@ -267,14 +267,14 @@ impl Studio{
  #[cfg(windows)]
  fn refresh_plugin_pdc(&mut self){
   if self.plugin_manager.owners.is_empty()||self._stream.is_none(){return;}
-  let mut instrument_latency=[0u32;32];
+  let mut instrument_latency=[None;32];
   let mut insert_latency=[0u32;33];
   for i in 0..self.plugin_manager.owners.len(){
    let owner=&self.plugin_manager.owners[i];
    if self.plugin_manager.owners[i+1..].iter().any(|later|later.destination==owner.destination){continue;}
    let latency=owner.instance.latency_samples().unwrap_or(0);
    match owner.destination{
-    fl_rust_audio::plugin_host::project::Destination::Instrument(ch)=>instrument_latency[ch as usize]=latency,
+    fl_rust_audio::plugin_host::project::Destination::Instrument(ch)=>instrument_latency[ch as usize]=Some(latency),
     fl_rust_audio::plugin_host::project::Destination::Insert{bus,..}=>{
      let Some(total)=insert_latency[bus as usize].checked_add(latency)else{self.status="CLAP latency overflow; previous PDC retained".into();return;};
      insert_latency[bus as usize]=total;
