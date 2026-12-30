@@ -174,3 +174,17 @@ impl InsertGraph for ClapInserts{
         self.pdc.as_mut().and_then(|p|p.runtime.as_mut()).map_or(frame,|p|p.direct(bus,frame))
     }
 }
+
+#[cfg(test)]
+mod pdc_tests{
+ use super::*;
+ #[test]
+ fn only_allocates_instrument_delays_for_assigned_channels(){
+  let mut instruments=[None;32];instruments[0]=Some(64);instruments[1]=Some(16);
+  let routes=[0;32];
+  let p=PluginPdc::prepare(instruments,[0;33],std::array::from_fn(|i|i),[0;32],[true;32],routes).unwrap();
+  assert!(p.instrument_delay[0].is_some());
+  assert!(p.instrument_delay[1].is_some());
+  assert!(p.instrument_delay[2].is_none());
+ }
+}

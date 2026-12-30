@@ -175,7 +175,7 @@ impl Studio{
    #[cfg(windows)]
    {
     if ui.add_enabled(!m.capture_pending&&!m.apply_pending,egui::Button::new("Apply plugin graph")).clicked(){apply=true;}
-    if ui.add_enabled(!m.owners.is_empty()&&!m.capture_pending,egui::Button::new("Capture current plugin states")).clicked(){capture=true;}
+    if ui.add_enabled(!m.owners.is_empty()&&!m.capture_pending&&!m.apply_pending,egui::Button::new("Capture current plugin states")).clicked(){capture=true;}
    }
    ui.small("Live Bypass and parameter changes are sent to the audio thread. Capture states briefly suspends the plugin graph, snapshots it on the main thread, then resumes it.");
   });}

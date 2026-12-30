@@ -116,3 +116,15 @@ impl crate::Engine {
  let mut edges=[0;32];edges[0]=1;assert!(topological_order(edges).is_none());
  edges=[0;32];edges[0]=1<<1;assert_eq!(topological_order(edges).unwrap()[..2],[0,1]);
 }
+
+#[cfg(test)]
+#[test]
+fn send_delay_index_routes_to_the_correct_ring(){
+ let mut edges=[0;32];edges[0]=1<<1;edges[2]=1<<1;
+ let mut latency=[0;32];latency[0]=4;latency[2]=8;
+ let order=topological_order(edges).unwrap();
+ let mut runtime=Runtime::new(order,edges,[true;32],latency).unwrap();
+ for _ in 0..4{assert_eq!(runtime.send(0,1,[1.0,1.0]),[0.0,0.0]);}
+ assert_eq!(runtime.send(0,1,[2.0,2.0]),[1.0,1.0]);
+ assert_eq!(runtime.send(2,1,[3.0,3.0]),[3.0,3.0]);
+}
