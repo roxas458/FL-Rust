@@ -29,6 +29,8 @@ pub(super) struct PluginManager{
  #[cfg(windows)]
  capture_pending:bool,
  #[cfg(windows)]
+ apply_pending:bool,
+ #[cfg(windows)]
  state_dirty:bool,
  #[cfg(windows)]
  pdc_dirty:bool,
@@ -91,7 +93,8 @@ impl Studio{
   #[cfg(windows)]
   {
    self.poll_plugin_state_capture();
-   if !self.plugin_manager.capture_pending{
+   self.poll_plugin_apply();
+   if !self.plugin_manager.capture_pending&&!self.plugin_manager.apply_pending{
     self.plugin_manager.owners.retain(|p|p.instance.audio_leased());
    }
    for owner in &self.plugin_manager.owners{owner.instance.service_main_thread();}
@@ -171,7 +174,7 @@ impl Studio{
    if let Some(i)=remove{m.assignments.remove(i);}
    #[cfg(windows)]
    {
-    if ui.button("Apply plugin graph").clicked(){apply=true;}
+    if ui.add_enabled(!m.capture_pending&&!m.apply_pending,egui::Button::new("Apply plugin graph")).clicked(){apply=true;}
     if ui.add_enabled(!m.owners.is_empty()&&!m.capture_pending,egui::Button::new("Capture current plugin states")).clicked(){capture=true;}
    }
    ui.small("Live Bypass and parameter changes are sent to the audio thread. Capture states briefly suspends the plugin graph, snapshots it on the main thread, then resumes it.");
@@ -203,10 +206,29 @@ impl Studio{
 #[cfg(windows)]
 impl Studio{
  fn apply_plugin_graph(&mut self){
-  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::{Assignment,Destination,validate}};
+  use fl_rust_audio::plugin_host::{graph::ClapInserts,project::validate};
   if self._stream.is_none(){self.status="Audio device unavailable".into();return;}
+  if self.plugin_manager.capture_pending||self.plugin_manager.apply_pending{return;}
   if let Err(e)=validate(&self.plugin_manager.assignments){self.status=e.into();return;}
   if rfd::MessageDialog::new().set_title("Activate native plugins?").set_description("CLAP binaries execute native code inside FL Rust Studio. Continue only if every assigned plugin is trusted.").set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}
+  if self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased()){
+   if self.send(Command::PluginGraph(Box::new(ClapInserts::new()))){
+    self.plugin_manager.apply_pending=true;
+    self.plugin_manager.pdc_dirty=false;
+    self.status="Stopping the previous CLAP graph before reloading plugin instances…".into();
+   }
+   return;
+  }
+  self.build_plugin_graph();
+ }
+ fn poll_plugin_apply(&mut self){
+  if !self.plugin_manager.apply_pending||self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased()){return;}
+  self.plugin_manager.owners.clear();
+  self.plugin_manager.apply_pending=false;
+  self.build_plugin_graph();
+ }
+ fn build_plugin_graph(&mut self){
+  use fl_rust_audio::plugin_host::{clap::Module,graph::ClapInserts,project::{Assignment,Destination}};
   let rate=self.meter.rate.load(Ordering::Relaxed) as f64;
   let mut owners=Vec::new();
   let mut parameter_sets=Vec::new();
@@ -243,7 +265,7 @@ impl Studio{
   })();
   if let Err(e)=result{drop(graph);self.status=e;return;}
   if self.send(Command::PluginGraph(graph)){
-   self.plugin_manager.owners.extend(owners);
+   self.plugin_manager.owners=owners;
    self.plugin_manager.parameter_sets=parameter_sets;
    self.plugin_manager.parameter_target=self.plugin_manager.parameter_sets.first().map(|p|p.destination);
    self.plugin_manager.state_dirty=false;
