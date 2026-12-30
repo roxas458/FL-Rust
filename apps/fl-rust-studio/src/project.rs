@@ -82,7 +82,11 @@ impl Studio {
         let result = storage::write(&path, self.project_data(), true);
         match result {
             Ok(()) => {
-                self.status = format!("Saved {}", path.display());
+                #[cfg(windows)]
+                let plugin_note=if self.plugin_manager.state_dirty{" (CLAP parameter values saved; full plugin state snapshot may be stale)"}else{""};
+                #[cfg(not(windows))]
+                let plugin_note="";
+                self.status = format!("Saved {}{}", path.display(),plugin_note);
                 self.project_path = Some(path);
                 self.saved_snapshot = serde_json::to_vec(&self.project_data()).ok();
             }

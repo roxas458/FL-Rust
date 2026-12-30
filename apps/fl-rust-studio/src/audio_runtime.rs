@@ -104,7 +104,9 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     }
                     #[cfg(windows)]
                     Command::PluginPdc(plan)=>{
-                        if let Some(graph)=plugins.as_mut(){graph.replace_pdc(*plan);}
+                        if let Some(graph)=plugins.as_mut(){
+                            if let Some(old)=graph.replace_pdc(plan){let _=retired.push(Retired::PluginPdc(old));}
+                        }
                     }
                     Command::SessionMode(v)=>engine.set_session_mode(v),
                     Command::SessionLaunch(a,q)=>engine.launch_scene(a,q),

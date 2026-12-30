@@ -53,7 +53,7 @@ pub struct ClapInserts{
     events:[Vec<super::clap::MidiEvent>;32],
     overflow:[bool;32],
     insert_latency:[u32;33],
-    pdc:Option<PluginPdc>,
+    pdc:Option<Box<PluginPdc>>,
     errors:u64,
 }
 #[cfg(windows)]
@@ -62,7 +62,7 @@ impl ClapInserts{
         slots:std::array::from_fn(|_|std::array::from_fn(|_|None)),
         instruments:std::array::from_fn(|_|None),
         bypass:[[false;10];33],instrument_bypass:[false;32],
-        held:[[0;128];32],events:std::array::from_fn(|_|Vec::with_capacity(4096)),
+        held:[[0;128];32],events:std::array::from_fn(|_|Vec::new()),
         overflow:[false;32],insert_latency:[0;33],pdc:None,errors:0
     }}
     pub fn attach(&mut self,bus:usize,node:super::clap::AudioHandle)->bool{self.attach_slot(bus,0,node)}
@@ -74,6 +74,7 @@ impl ClapInserts{
     }
     pub fn attach_instrument(&mut self,ch:usize,node:super::clap::AudioHandle)->bool{
         if ch>=32||!node.is_instrument()||self.instruments[ch].is_some(){return false;}
+        self.events[ch]=Vec::with_capacity(4096);
         self.instruments[ch]=Some(node);true
     }
     pub fn set_bypass(&mut self,destination:super::project::Destination,bypass:bool)->bool{
@@ -106,9 +107,10 @@ impl ClapInserts{
     pub fn prepare_pdc(&mut self,order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->bool{
         let instrument_latency=std::array::from_fn(|ch|self.instruments[ch].as_ref().map_or(0,|node|node.latency_samples()));
         let Some(plan)=PluginPdc::prepare(instrument_latency,self.insert_latency,order,edges,direct,routes)else{return false;};
-        self.replace_pdc(plan);true
+        self.replace_pdc(Box::new(plan));true
     }
-    pub fn replace_pdc(&mut self,plan:PluginPdc){self.pdc=Some(plan);}
+    /// Swap prebuilt buffers without freeing the previous plan on the audio thread.
+    pub fn replace_pdc(&mut self,plan:Box<PluginPdc>)->Option<Box<PluginPdc>>{self.pdc.replace(plan)}
     pub fn start_all(&mut self){
         for node in self.slots.iter_mut().flatten().chain(self.instruments.iter_mut()).flatten(){if !node.start(){self.errors=self.errors.saturating_add(1);}}
     }
