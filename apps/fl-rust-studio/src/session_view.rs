@@ -161,6 +161,8 @@ impl Studio{
    ui.separator();
    ui.label("Saved assignments (explicit activation required)");
    let mut remove=None;
+   #[cfg(windows)]
+   let mut parameter_target=None;
    for (i,a) in m.assignments.iter_mut().enumerate(){ui.horizontal(|ui|{
      ui.label(format!("{:?}: {}",a.destination,a.plugin_id));
      let previous=a.bypass;
@@ -168,12 +170,13 @@ impl Studio{
      #[cfg(windows)]
      if previous!=a.bypass{bypass_updates.push((i,a.destination,previous,a.bypass));}
      #[cfg(windows)]
-     if ui.button("Parameters").clicked(){m.parameter_target=Some(a.destination);m.parameter_editor_open=true;}
+     if ui.button("Parameters").clicked(){parameter_target=Some(a.destination);}
      if ui.button("Remove").clicked(){remove=Some(i);}
    });}
    if let Some(i)=remove{m.assignments.remove(i);}
    #[cfg(windows)]
    {
+    if let Some(target)=parameter_target{m.parameter_target=Some(target);m.parameter_editor_open=true;}
     if ui.add_enabled(!m.capture_pending&&!m.apply_pending,egui::Button::new("Apply plugin graph")).clicked(){apply=true;}
     if ui.add_enabled(!m.owners.is_empty()&&!m.capture_pending&&!m.apply_pending,egui::Button::new("Capture current plugin states")).clicked(){capture=true;}
    }
