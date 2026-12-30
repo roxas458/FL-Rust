@@ -176,10 +176,10 @@ fn valid_midi(events:&[MidiEvent],frames:usize)->bool{
 }
 struct MidiList<'a>{events:&'a [MidiEvent]}
 unsafe extern "C" fn midi_size(e:*const InputEvents)->u32{
- let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>())};list.events.len() as u32
+ let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>>())};list.events.len() as u32
 }
 unsafe extern "C" fn midi_get(e:*const InputEvents,i:u32)->*const c_void{
- let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>())};
+ let list=unsafe{&*((*e).ctx.cast::<MidiList<'_>>())};
  list.events.get(i as usize).map_or(std::ptr::null(),|v|(v as *const MidiEvent).cast())
 }
 #[repr(C)]
@@ -198,7 +198,7 @@ unsafe extern "C" fn state_write(s:*const OStream,data:*const c_void,n:u64)->i64
 }
 struct StateReader<'a>{bytes:&'a [u8],pos:usize}
 unsafe extern "C" fn state_read(s:*const IStream,data:*mut c_void,n:u64)->i64{
- let r=unsafe{&mut *((*s).ctx.cast::<StateReader<'_>())};
+ let r=unsafe{&mut *((*s).ctx.cast::<StateReader<'_>>())};
  let n=n.min((r.bytes.len()-r.pos) as u64) as usize;
  if n==0{return 0;}if data.is_null(){return -1;}
  unsafe{std::ptr::copy_nonoverlapping(r.bytes.as_ptr().add(r.pos),data.cast::<u8>(),n)};r.pos+=n;n as i64
@@ -320,10 +320,10 @@ impl MixedList<'_>{
  }
 }
 unsafe extern "C" fn mixed_size(e:*const InputEvents)->u32{
- let list=unsafe{&*((*e).ctx.cast::<MixedList<'_>())};(list.midi.len()+list.params.len()) as u32
+ let list=unsafe{&*((*e).ctx.cast::<MixedList<'_>>())};(list.midi.len()+list.params.len()) as u32
 }
 unsafe extern "C" fn mixed_get(e:*const InputEvents,i:u32)->*const c_void{
- unsafe{(&mut *((*e).ctx.cast::<MixedList<'_>())).get(i as usize)}
+ unsafe{(&mut *((*e).ctx.cast::<MixedList<'_>>())).get(i as usize)}
 }
 #[repr(C)]
 struct Latency{get:unsafe extern "C" fn(*const Plugin)->u32}
