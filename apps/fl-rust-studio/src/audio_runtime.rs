@@ -102,6 +102,10 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                             if !graph.queue_parameter(destination,event){meter.driver_errors.fetch_add(1,Ordering::Relaxed);}
                         }
                     }
+                    #[cfg(windows)]
+                    Command::PluginPdc(plan)=>{
+                        if let Some(graph)=plugins.as_mut(){graph.replace_pdc(*plan);}
+                    }
                     Command::SessionMode(v)=>engine.set_session_mode(v),
                     Command::SessionLaunch(a,q)=>engine.launch_scene(a,q),
                     Command::Automation(v)=>{let _=retired.push(Retired::Automation(engine.swap_automation(v)));}

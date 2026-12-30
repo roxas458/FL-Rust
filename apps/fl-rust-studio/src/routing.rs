@@ -97,6 +97,7 @@ impl Studio {
             {
                 self.record_edit(Edit::Direct(from, self.direct[from], direct));
                 self.direct[from] = direct;
+                self.plugin_routing_changed();
             }
             egui::ScrollArea::vertical()
                 .id_salt("send_controls")
@@ -175,6 +176,7 @@ impl Studio {
                                     }
                                     self.redo_stack.clear();
                                     self.sends[from][to] = gain;
+                                    self.plugin_routing_changed();
                                 }
                             }
                         });
@@ -285,6 +287,7 @@ impl Studio {
                         } else if self.send(Command::Send(from, to, next)) {
                             self.record_edit(Edit::Send(from, to, gain, next));
                             self.sends[from][to] = next;
+                            self.plugin_routing_changed();
                         }
                     }
                 }

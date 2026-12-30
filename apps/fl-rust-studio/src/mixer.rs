@@ -26,6 +26,7 @@ impl Studio {
                 });
             if bus != self.routing[self.selected] && self.send(Command::Route(self.selected, bus)) {
                 self.routing[self.selected] = bus;
+                self.plugin_routing_changed();
             }
             routing_cable(ui);
             ui.label(

@@ -56,8 +56,10 @@ mod tests{
 
 pub struct Runtime {
  local: [Delay;32],
- sends: Vec<(usize,usize,Delay)>,
+ sends: Vec<Delay>,
+ send_index: [[usize;32];32],
  direct: [Delay;32],
+ delay_frames: usize,
 }
 impl Runtime {
  pub fn new(order:[usize;32],edges:[u32;32],direct:[bool;32],latency:[u32;32])->Option<Self>{
@@ -68,16 +70,24 @@ impl Runtime {
   let mut budget=0u64;
   let mut make=|n:u32|{budget+=n as u64;if budget>4_000_000{return None;}Delay::new(n)};
   let mut local=Vec::new();let mut outputs=Vec::new();let mut sends=Vec::new();
+  let mut send_index=[[usize::MAX;32];32];
   for i in 0..32{
    local.push(make(p.input[i])?);
    outputs.push(make(if direct[i]{p.direct_delay(i)?}else{0})?);
-   for j in 0..32{if edges[i]&(1<<j)!=0{sends.push((i,j,make(p.send_delay(i,j)?)?));}}
+   for j in 0..32{if edges[i]&(1<<j)!=0{
+    send_index[i][j]=sends.len();
+    sends.push(make(p.send_delay(i,j)?)?);
+   }}
   }
-  Some(Self{local:local.try_into().ok()?,direct:outputs.try_into().ok()?,sends})
+  Some(Self{local:local.try_into().ok()?,direct:outputs.try_into().ok()?,sends,send_index,delay_frames:budget as usize})
  }
  pub(crate) fn local(&mut self,i:usize,f:[f32;2])->[f32;2]{self.local[i].process(f)}
  pub(crate) fn direct(&mut self,i:usize,f:[f32;2])->[f32;2]{self.direct[i].process(f)}
- pub(crate) fn send(&mut self,i:usize,j:usize,f:[f32;2])->[f32;2]{self.sends.iter_mut().find(|(a,b,_)|*a==i&&*b==j).map_or(f,|(_,_,d)|d.process(f))}
+ pub(crate) fn send(&mut self,i:usize,j:usize,f:[f32;2])->[f32;2]{
+  let Some(index)=self.send_index.get(i).and_then(|row|row.get(j)).copied()else{return f;};
+  self.sends.get_mut(index).map_or(f,|d|d.process(f))
+ }
+ pub(crate) fn delay_frames(&self)->usize{self.delay_frames}
 }
 impl crate::Engine {
  /// Prepare off the audio thread; latency values describe processors already delaying their signal.

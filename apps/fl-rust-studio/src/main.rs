@@ -102,6 +102,8 @@ enum Command {
     PluginBypass(fl_rust_audio::plugin_host::project::Destination,bool),
     #[cfg(windows)]
     PluginParameter(fl_rust_audio::plugin_host::project::Destination,fl_rust_audio::plugin_host::clap::AutomationEvent),
+    #[cfg(windows)]
+    PluginPdc(Box<fl_rust_audio::plugin_host::graph::PluginPdc>),
     SessionMode(bool),
     SessionLaunch([Option<fl_rust_audio::session::Launch>;8],f64),
     Automation(Vec<fl_rust_audio::automation::Lane>),

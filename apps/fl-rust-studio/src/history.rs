@@ -110,6 +110,7 @@ impl Studio {
                 let v = if redo { new } else { old };
                 if self.send(Command::Send(i, j, v)) {
                     self.sends[i][j] = v;
+                    self.plugin_routing_changed();
                     true
                 } else {
                     false
@@ -119,6 +120,7 @@ impl Studio {
                 let v = if redo { new } else { old };
                 if self.send(Command::Direct(i, v)) {
                     self.direct[i] = v;
+                    self.plugin_routing_changed();
                     true
                 } else {
                     false

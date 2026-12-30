@@ -284,6 +284,7 @@ impl Studio {
                     });
                 if bus != self.routing[ch] && self.send(Command::Route(ch, bus)) {
                     self.routing[ch] = bus;
+                    self.plugin_routing_changed();
                 }
             });
             if ui.button("Open FL Rust Synth").clicked() {

@@ -31,6 +31,8 @@ pub(super) struct PluginManager{
  #[cfg(windows)]
  state_dirty:bool,
  #[cfg(windows)]
+ pdc_dirty:bool,
+ #[cfg(windows)]
  inspected_path:Option<std::path::PathBuf>,
  #[cfg(windows)]
  target_bus:u8,
@@ -189,6 +191,10 @@ impl Studio{
     }
    }
    if apply{self.apply_plugin_graph();}
+   if self.plugin_manager.pdc_dirty&&!ctx.input(|i|i.pointer.any_down()){
+    self.plugin_manager.pdc_dirty=false;
+    self.refresh_plugin_pdc();
+   }
    self.plugin_parameter_editor(ctx);
   }
  }
@@ -253,6 +259,35 @@ impl Studio{
   let order=fl_rust_audio::latency::topological_order(edges).ok_or("Mixer send graph contains a cycle")?;
   if !graph.prepare_pdc(order,edges,self.direct,self.routing){return Err("Cannot prepare plugin latency compensation (PDC) within memory/latency limits".into());}
   Ok(())
+ }
+ pub(super) fn plugin_routing_changed(&mut self){
+  #[cfg(windows)]
+  if !self.plugin_manager.owners.is_empty(){self.plugin_manager.pdc_dirty=true;}
+ }
+ #[cfg(windows)]
+ fn refresh_plugin_pdc(&mut self){
+  if self.plugin_manager.owners.is_empty()||self._stream.is_none(){return;}
+  let mut instrument_latency=[0u32;32];
+  let mut insert_latency=[0u32;33];
+  for i in 0..self.plugin_manager.owners.len(){
+   let owner=&self.plugin_manager.owners[i];
+   if self.plugin_manager.owners[i+1..].iter().any(|later|later.destination==owner.destination){continue;}
+   let latency=owner.instance.latency_samples().unwrap_or(0);
+   match owner.destination{
+    fl_rust_audio::plugin_host::project::Destination::Instrument(ch)=>instrument_latency[ch as usize]=latency,
+    fl_rust_audio::plugin_host::project::Destination::Insert{bus,..}=>{
+     let Some(total)=insert_latency[bus as usize].checked_add(latency)else{self.status="CLAP latency overflow; previous PDC retained".into();return;};
+     insert_latency[bus as usize]=total;
+    }
+   }
+  }
+  let mut edges=[0u32;32];
+  for from in 0..32{for to in 0..32{if self.sends[from][to]>0.0{edges[from]|=1u32<<to;}}}
+  let Some(order)=fl_rust_audio::latency::topological_order(edges)else{self.status="Mixer graph cycle; previous PDC retained".into();return;};
+  let Some(plan)=fl_rust_audio::plugin_host::graph::PluginPdc::prepare(instrument_latency,insert_latency,order,edges,self.direct,self.routing)else{
+   self.status="Cannot update plugin PDC within memory/latency limits; previous plan retained".into();return;
+  };
+  if self.send(Command::PluginPdc(Box::new(plan))){self.status="Plugin latency compensation updated".into();}
  }
  fn poll_plugin_state_capture(&mut self){
   if !self.plugin_manager.capture_pending||self.plugin_manager.owners.iter().any(|p|p.instance.audio_leased()){return;}

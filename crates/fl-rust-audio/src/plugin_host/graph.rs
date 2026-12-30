@@ -14,6 +14,35 @@ pub(crate) struct NoInserts;
 impl InsertGraph for NoInserts {
     #[inline] fn process_insert(&mut self,_:usize,_:&mut [[f32;2]]){}
 }
+/// PDC buffers prepared outside CPAL and swapped into the live graph without allocation.
+pub struct PluginPdc{
+    runtime:Option<crate::latency::Runtime>,
+    instrument_delay:[Option<crate::latency::Delay>;32],
+}
+impl PluginPdc{
+    pub fn prepare(instrument_latency:[u32;32],insert_latency:[u32;33],order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->Option<Self>{
+        let mut sources=[0u32;32];
+        for ch in 0..32{
+            let bus=routes[ch];if bus>=32{return None;}
+            sources[bus]=sources[bus].max(instrument_latency[ch]);
+        }
+        let active=instrument_latency.iter().any(|&v|v!=0)||insert_latency.iter().any(|&v|v!=0);
+        let mut runtime=None;
+        let mut delays=std::array::from_fn(|_|None);
+        if active{
+            let p=crate::latency::Runtime::new_with_sources(order,edges,direct,std::array::from_fn(|i|insert_latency[i]),sources,insert_latency[32])?;
+            let mut instrument_frames=0usize;
+            for ch in 0..32{
+                let delay=sources[routes[ch]].checked_sub(instrument_latency[ch])?;
+                instrument_frames=instrument_frames.checked_add(delay as usize)?;
+                delays[ch]=crate::latency::Delay::new(delay);
+            }
+            if p.delay_frames().checked_add(instrument_frames)?>4_000_000{return None;}
+            runtime=Some(p);
+        }
+        Some(Self{runtime,instrument_delay:delays})
+    }
+}
 #[cfg(windows)]
 pub struct ClapInserts{
     slots:[[Option<super::clap::AudioHandle>;10];33],
@@ -24,8 +53,7 @@ pub struct ClapInserts{
     events:[Vec<super::clap::MidiEvent>;32],
     overflow:[bool;32],
     insert_latency:[u32;33],
-    pdc:Option<crate::latency::Runtime>,
-    instrument_delay:[Option<crate::latency::Delay>;32],
+    pdc:Option<PluginPdc>,
     errors:u64,
 }
 #[cfg(windows)]
@@ -35,8 +63,7 @@ impl ClapInserts{
         instruments:std::array::from_fn(|_|None),
         bypass:[[false;10];33],instrument_bypass:[false;32],
         held:[[0;128];32],events:std::array::from_fn(|_|Vec::with_capacity(4096)),
-        overflow:[false;32],insert_latency:[0;33],pdc:None,
-        instrument_delay:std::array::from_fn(|_|None),errors:0
+        overflow:[false;32],insert_latency:[0;33],pdc:None,errors:0
     }}
     pub fn attach(&mut self,bus:usize,node:super::clap::AudioHandle)->bool{self.attach_slot(bus,0,node)}
     pub fn attach_slot(&mut self,bus:usize,slot:usize,node:super::clap::AudioHandle)->bool{
@@ -76,32 +103,12 @@ impl ClapInserts{
         }
     }
     /// Prepare all compensation buffers before the graph is transferred to CPAL.
-    /// Source latency is the maximum instrument latency feeding each Channel Rack route.
     pub fn prepare_pdc(&mut self,order:[usize;32],edges:[u32;32],direct:[bool;32],routes:[usize;32])->bool{
-        let mut sources=[0u32;32];
-        for ch in 0..32{
-            if let Some(node)=self.instruments[ch].as_ref(){
-                let bus=routes[ch];if bus>=32{return false;}
-                sources[bus]=sources[bus].max(node.latency_samples());
-            }
-        }
-        let latency=self.insert_latency;
-        let active=latency.iter().any(|&v|v!=0)||sources.iter().any(|&v|v!=0);
-        let mut pdc=None;
-        let mut delays=std::array::from_fn(|_|None);
-        if active{
-            let Some(runtime)=crate::latency::Runtime::new_with_sources(order,edges,direct,std::array::from_fn(|i|latency[i]),sources,latency[32])else{return false;};
-            for ch in 0..32{
-                if let Some(node)=self.instruments[ch].as_ref(){
-                    let bus=routes[ch];
-                    let Some(delay)=crate::latency::Delay::new(sources[bus].saturating_sub(node.latency_samples()))else{return false;};
-                    delays[ch]=Some(delay);
-                }
-            }
-            pdc=Some(runtime);
-        }
-        self.instrument_delay=delays;self.pdc=pdc;true
+        let instrument_latency=std::array::from_fn(|ch|self.instruments[ch].as_ref().map_or(0,|node|node.latency_samples()));
+        let Some(plan)=PluginPdc::prepare(instrument_latency,self.insert_latency,order,edges,direct,routes)else{return false;};
+        self.replace_pdc(plan);true
     }
+    pub fn replace_pdc(&mut self,plan:PluginPdc){self.pdc=Some(plan);}
     pub fn start_all(&mut self){
         for node in self.slots.iter_mut().flatten().chain(self.instruments.iter_mut()).flatten(){if !node.start(){self.errors=self.errors.saturating_add(1);}}
     }
@@ -147,19 +154,19 @@ impl InsertGraph for ClapInserts{
             }
         }
     }
-    fn pdc_enabled(&self)->bool{self.pdc.is_some()}
+    fn pdc_enabled(&self)->bool{self.pdc.as_ref().is_some_and(|p|p.runtime.is_some())}
     fn pdc_local(&mut self,bus:usize,frame:[f32;2])->[f32;2]{
-        self.pdc.as_mut().map_or(frame,|p|p.local(bus,frame))
+        self.pdc.as_mut().and_then(|p|p.runtime.as_mut()).map_or(frame,|p|p.local(bus,frame))
     }
     fn pdc_instrument(&mut self,ch:usize,_bus:usize,frames:&mut [[f32;2]]){
-        if let Some(delay)=self.instrument_delay.get_mut(ch).and_then(Option::as_mut){
+        if let Some(delay)=self.pdc.as_mut().and_then(|p|p.instrument_delay.get_mut(ch)).and_then(Option::as_mut){
             for frame in frames{*frame=delay.process(*frame);}
         }
     }
     fn pdc_send(&mut self,from:usize,to:usize,frame:[f32;2])->[f32;2]{
-        self.pdc.as_mut().map_or(frame,|p|p.send(from,to,frame))
+        self.pdc.as_mut().and_then(|p|p.runtime.as_mut()).map_or(frame,|p|p.send(from,to,frame))
     }
     fn pdc_direct(&mut self,bus:usize,frame:[f32;2])->[f32;2]{
-        self.pdc.as_mut().map_or(frame,|p|p.direct(bus,frame))
+        self.pdc.as_mut().and_then(|p|p.runtime.as_mut()).map_or(frame,|p|p.direct(bus,frame))
     }
 }
