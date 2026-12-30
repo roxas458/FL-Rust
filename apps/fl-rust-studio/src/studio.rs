@@ -320,3 +320,23 @@ impl Studio {
         }
     }
 }
+
+impl Drop for Studio{
+ fn drop(&mut self){
+  #[cfg(windows)]
+  if self._stream.is_some(){
+   let ack=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+   if self.tx.push(Command::StopPlugins(ack.clone())).is_ok(){
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(1);
+    while !ack.load(std::sync::atomic::Ordering::Acquire)&&std::time::Instant::now()<deadline{
+     while let Ok(retired)=self.retired.pop(){drop(retired);}
+     std::thread::yield_now();
+    }
+   }
+  }
+  // Stop CPAL before PluginManager owners are dropped. The audio-thread
+  // command above stops CLAP instances on their required thread first.
+  drop(self._stream.take());
+  while let Ok(retired)=self.retired.pop(){drop(retired);}
+ }
+}

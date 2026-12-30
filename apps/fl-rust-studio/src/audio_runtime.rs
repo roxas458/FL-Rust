@@ -108,6 +108,14 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                             if let Some(old)=graph.replace_pdc(plan){let _=retired.push(Retired::PluginPdc(old));}
                         }else{let _=retired.push(Retired::PluginPdc(plan));}
                     }
+                    #[cfg(windows)]
+                    Command::StopPlugins(ack)=>{
+                        if let Some(mut old)=plugins.take(){
+                            old.stop_all();
+                            let _=retired.push(Retired::PluginGraph(old));
+                        }
+                        ack.store(true,Ordering::Release);
+                    }
                     Command::SessionMode(v)=>engine.set_session_mode(v),
                     Command::SessionLaunch(a,q)=>engine.launch_scene(a,q),
                     Command::Automation(v)=>{let _=retired.push(Retired::Automation(engine.swap_automation(v)));}

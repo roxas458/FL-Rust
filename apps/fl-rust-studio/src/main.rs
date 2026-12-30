@@ -104,6 +104,8 @@ enum Command {
     PluginParameter(fl_rust_audio::plugin_host::project::Destination,fl_rust_audio::plugin_host::clap::AutomationEvent),
     #[cfg(windows)]
     PluginPdc(Box<fl_rust_audio::plugin_host::graph::PluginPdc>),
+    #[cfg(windows)]
+    StopPlugins(std::sync::Arc<std::sync::atomic::AtomicBool>),
     SessionMode(bool),
     SessionLaunch([Option<fl_rust_audio::session::Launch>;8],f64),
     Automation(Vec<fl_rust_audio::automation::Lane>),
