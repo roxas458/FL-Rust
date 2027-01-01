@@ -541,8 +541,39 @@ impl Studio {
                     return;
                 }
             };
+        let saved_project = project.clone();
         match storage::write(&destination, project, true) {
             Ok(()) => {
+                let parent = destination
+                    .parent()
+                    .unwrap_or(std::path::Path::new("."))
+                    .to_owned();
+
+                // Rebase the live project onto the copied assets as well. This prevents
+                // a later ordinary Save from writing the old external source paths back.
+                self.sample_paths = std::array::from_fn(|channel| {
+                    saved_project
+                        .sample_paths
+                        .get(channel)
+                        .and_then(Option::as_ref)
+                        .map(|path| if path.is_absolute() { path.clone() } else { parent.join(path) })
+                });
+
+                let old_items = self.media.items.clone();
+                let old_sources = std::mem::take(&mut self.media.sources);
+                let mut new_audio = saved_project.audio.clone();
+                let mut new_sources = std::collections::HashMap::new();
+                for (old, new) in old_items.iter().zip(new_audio.iter_mut()) {
+                    if new.path.is_relative() {
+                        new.path = parent.join(&new.path);
+                    }
+                    if let Some(source) = old_sources.get(&old.path) {
+                        new_sources.insert(new.path.clone(), source.clone());
+                    }
+                }
+                self.media.sources = new_sources;
+                self.media.replace(new_audio);
+
                 self.project_path = Some(destination.clone());
                 self.saved_snapshot = serde_json::to_vec(&self.project_data()).ok();
                 self.status = if let Some(folder) = assets_dir {
