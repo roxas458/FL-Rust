@@ -6,6 +6,7 @@ pub(super) struct Studio {
     pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
     pub(super) automation_open: bool,
     pub(super) recorder: recording::Recorder,
+    pub(super) exporter: audio_export::Exporter,
     pub(super) audio_editor: audio_editor::AudioEditor,
     pub(super) preview_report: Option<std::sync::mpsc::Receiver<String>>,
     pub(super) media: media::Media,
@@ -176,6 +177,7 @@ impl Studio {
         Self {
             audio_editor: audio_editor::AudioEditor::default(),
             recorder: recording::Recorder::default(),
+            exporter: audio_export::Exporter::default(),
             automation:vec![],
             automation_open:false,
             session_slots:[[None;8];8],

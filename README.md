@@ -1,16 +1,29 @@
-# FL Rust Studio 0.6.0
+# FL Rust Studio 0.9.0
 
-A Rust digital audio workstation in development. The workspace contains the native Studio application and a separate audio engine. MIT licensed.
+A native Rust digital audio workstation in active development. The workspace contains the FL Rust Studio desktop application and a separate, reusable audio engine. Licensed under MIT.
 
-## Make an arrangement
+## Composition workflow
 
-1. Drag a WAV, MP3, FLAC, OGG Vorbis or M4A file from the operating system or Browser onto a Playlist track. **+ Audio** opens a multi-file picker. Files are linked to the project.
-2. Wait for the waveform. Use **SONG** to hear audio clips and pattern clips together. **PAT** plays the selected pattern.
-3. Drag the middle of a clip to move it. Drag either edge to trim. Click inside the clip to set a snapped edit point, then choose **Split**. **Copy** places another instance directly after the original.
-4. Adjust **Gain**, **Pan**, **In** and **Out** on the selected clip. Fade lengths are beats. **Insert** selects a mixer input from 1 to 32. Right-click removes the clip. Ctrl+Z and Ctrl+Y undo and redo edits.
-5. Save a .flrust project. Keep the referenced files with the project when moving it. Use **Relink** on an unavailable region to replace the source for every instance of that path.
+- **Playlist:** arrange pattern clips and linked audio regions on a beat-based timeline.
+- **Channel Rack and Piano Roll:** build step patterns and edit MIDI notes, velocity and timing.
+- **Sampler and Synth:** load WAV/MP3/FLAC/OGG/M4A sources or use the built-in synthesizer.
+- **Mixer:** route channels through inserts and sends, use pre/post sends, solo-safe, EQ, automation and native effects.
+- **MIDI:** connect external devices, record notes, import compositions and export channel MIDI.
+- **CLAP (Windows):** discover, assign and host native CLAP instruments and effects. Plugin binaries execute native code, so only load plugins you trust.
 
-The Channel Rack, sampler, piano roll, synth, MIDI, mixer sends, EQ and effects remain available. Audio settings offer a single-thread default and optional worker counts for parallel insert processing. Apply the settings to reopen the device.
+## Offline WAV export
+
+Choose **File → Export WAV…** to render a project without recording the live output. The renderer runs on a worker thread, reports progress, supports cancellation and leaves the live audio device available.
+
+Export controls:
+
+- Sample rates: 44.1, 48, 88.2, 96 and 192 kHz.
+- Stereo WAV: PCM 16-bit, PCM 24-bit or 32-bit floating point.
+- Optional peak normalization to approximately −0.2 dBFS.
+- Configurable effect tail from 0 to 30 seconds. Native delay/reverb and external CLAP instrument/effect tails are processed after the arrangement ends.
+- Output is first rendered to a temporary file and then atomically moved into place, so an interrupted export does not leave a half-written destination WAV.
+
+Offline source decoding is bounded to 64 million stereo frames across the project's cached media (roughly 512 MiB of Float32 audio, excluding application overhead). Very large projects may need their audio regions shortened or split. The intermediate render uses standard RIFF/WAV limits. Offline CLAP rendering is currently supported in the Windows build; projects containing CLAP assignments cannot be rendered on Linux.
 
 ## Local development
 
@@ -18,11 +31,12 @@ Install stable Rust with Cargo. Linux builds require ALSA development files and 
 
 ```sh
 cargo test --locked --workspace
+cargo build --locked --workspace --release
 cargo run --locked --release -p fl-rust-studio
 ```
 
-See [Engine architecture and verification](docs/engine-0.6.md) for codec checks, benchmarks and operational limits.
+The CI workflow tests and builds Windows and Linux release binaries. It does not produce a setup installer.
 
 ## License and disclaimer
 
-MIT. FL-Rust is an independent open-source DAW inspired by FL Studio. It is not affiliated with, endorsed by, or sponsored by Image-Line. It is not a port of Image-Line's proprietary source code.
+MIT. FL-Rust is an independent open-source DAW inspired by the workflow of digital audio workstations. It is not affiliated with, endorsed by, or sponsored by Image-Line, and does not contain Image-Line proprietary source code.

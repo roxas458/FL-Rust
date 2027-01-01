@@ -41,6 +41,7 @@ impl Studio {
             solo: self.solo.to_vec(),
             format_version: 1,
             bpm: self.bpm,
+            pattern_id: self.pattern_id,
             patterns,
             pattern_names: self.pattern_names.clone(),
             clips: self.clips.clone(),
@@ -175,6 +176,7 @@ impl Studio {
             || p.patterns.is_empty()
             || p.patterns.len() > 64
             || p.pattern_names.len() != p.patterns.len()
+            || p.pattern_id >= p.patterns.len()
             || p.clips.len() > 128
             || [
                 p.names.len(),
@@ -302,7 +304,7 @@ impl Studio {
         for (i, c) in p.clips.iter().enumerate() {
             clips[i] = Some(*c);
         }
-        if !engine.set_arrangement(clips) || !engine.select_pattern(0) {
+        if !engine.set_arrangement(clips) || !engine.select_pattern(p.pattern_id) {
             return Err("Invalid arrangement".into());
         }
         if p.audio.len() > 128
@@ -328,11 +330,12 @@ impl Studio {
         self.refresh_timeline();
         self.bank = bank;
         self.pattern_names = p.pattern_names;
-        self.pattern_id = 0;
-        self.steps = self.bank[0].steps;
-        self.pattern = self.bank[0].triggers;
-        self.notes =
-            std::array::from_fn(|ch| self.bank[0].notes[ch].iter().flatten().copied().collect());
+        self.pattern_id = p.pattern_id;
+        self.steps = self.bank[self.pattern_id].steps;
+        self.pattern = self.bank[self.pattern_id].triggers;
+        self.notes = std::array::from_fn(|ch| {
+            self.bank[self.pattern_id].notes[ch].iter().flatten().copied().collect()
+        });
         self.clips = p.clips;
         self.names = p.names.try_into().unwrap();
         self.active.copy_from_slice(&p.active);

@@ -95,6 +95,13 @@ impl Studio {
                         ui.close_menu();
                     }
                     if ui
+                        .button(tr(self.russian, "Export WAV...", "Экспорт WAV..."))
+                        .clicked()
+                    {
+                        self.exporter.open = true;
+                        ui.close_menu();
+                    }
+                    if ui
                         .button(tr(
                             self.russian,
                             "Open sample folder",

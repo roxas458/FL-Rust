@@ -41,6 +41,8 @@ pub(super) struct ProjectFile {
     pub(super) solo: Vec<bool>,
     pub(super) format_version: u32,
     pub(super) bpm: f64,
+    #[serde(default)]
+    pub(super) pattern_id: usize,
     pub(super) patterns: Vec<ProjectPattern>,
     pub(super) pattern_names: Vec<String>,
     pub(super) clips: Vec<Clip>,
@@ -76,6 +78,7 @@ impl ProjectFile {
             muted: vec![false; 32],
             solo: vec![false; 32],
             bpm: 120.0,
+            pattern_id: 0,
             patterns: vec![ProjectPattern {
                 steps: 16,
                 triggers: vec![vec![false; 64]; 32],

@@ -299,3 +299,40 @@ impl Engine {
         self.mix_frame(buses)
     }
 }
+
+
+#[cfg(test)]
+mod effect_tail_tests {
+    use super::*;
+    use crate::{effects::{Fx, Kind}, synth::Synth};
+
+    #[test]
+    fn offline_tail_processes_native_delay_after_transport_stop() {
+        let mut engine = Engine::new(1000, 120.0);
+        for step in 0..16 {
+            engine.set_step(0, step, false);
+        }
+        assert!(engine.set_synth(0, Some(Synth::default())));
+        assert!(engine.set_gain(0, 0.8));
+        assert!(engine.set_fx(
+            0,
+            0,
+            Fx {
+                kind: Kind::Delay,
+                enabled: true,
+                wet: 1.0,
+                amount: 0.0,
+            },
+        ));
+        assert!(engine.note_on(0, 60, 0.8, 0.05));
+
+        let mut body = [[0.0; 2]; 100];
+        engine.render_block(&mut body);
+        assert!(body.iter().any(|frame| frame[0].abs() > 0.0001 || frame[1].abs() > 0.0001));
+        engine.stop();
+
+        let mut tail = [[0.0; 2]; 128];
+        engine.render_tail_block(&mut tail);
+        assert!(tail.iter().any(|frame| frame[0].abs() > 0.0001 || frame[1].abs() > 0.0001));
+    }
+}

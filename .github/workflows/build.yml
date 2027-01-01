@@ -1,5 +1,5 @@
 name: FL Rust Studio native build
-run-name: FL Rust Studio 0.8.0 — final verification (${{ github.ref_name }})
+run-name: FL Rust Studio 0.9.0 — offline render verification (${{ github.ref_name }})
 on:
   workflow_dispatch:
   push:

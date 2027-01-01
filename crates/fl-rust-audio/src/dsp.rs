@@ -176,6 +176,22 @@ impl Engine {
         }
         self.external_instruments=previous;
     }
+
+    /// Continue rendering active voices and effect tails without scheduling new
+    /// sequencer events. This follows the exact same block/PDC/plugin path as playback.
+    pub fn render_tail_block(&mut self, output: &mut [Frame]) {
+        self.render_tail_with_inserts(output, &mut plugin_host::graph::NoInserts);
+    }
+
+    pub fn render_tail_with_inserts(
+        &mut self,
+        output: &mut [Frame],
+        inserts: &mut impl plugin_host::graph::InsertGraph,
+    ) {
+        self.playing = false;
+        self.render_with_inserts(output, inserts);
+    }
+
     fn process_block(&mut self, out: &mut [Frame], beats:&[Option<f64>], inserts:&mut impl plugin_host::graph::InsertGraph) {
         let n = out.len();
         let cfg = self.config();

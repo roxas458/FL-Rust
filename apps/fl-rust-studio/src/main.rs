@@ -1,6 +1,7 @@
 mod automation_editor;
 mod session_view;
 mod recording;
+mod audio_export;
 mod audio_editor;
 mod browser_panel;
 mod effect_editor;
