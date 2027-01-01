@@ -23,6 +23,32 @@ impl Studio {
                 self.piano_zoom = 1.0;
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr(self.russian, "Pattern", "Паттерн"));
+            let mut pattern = self.pattern_id;
+            egui::ComboBox::from_id_salt("piano_pattern_selector")
+                .selected_text(self.pattern_names.get(self.pattern_id).map(String::as_str).unwrap_or("Pattern"))
+                .show_ui(ui, |ui| {
+                    for (i, name) in self.pattern_names.iter().enumerate() {
+                        ui.selectable_value(&mut pattern, i, name);
+                    }
+                });
+            if pattern != self.pattern_id { self.choose_pattern(pattern); }
+            ui.label(tr(self.russian, "Channel", "Канал"));
+            let mut channel = self.selected;
+            egui::ComboBox::from_id_salt("piano_channel_selector")
+                .selected_text(&self.names[self.selected])
+                .show_ui(ui, |ui| {
+                    for i in 0..32 {
+                        if self.active[i] { ui.selectable_value(&mut channel, i, &self.names[i]); }
+                    }
+                });
+            if channel != self.selected {
+                self.selected = channel;
+                self.multi.clear();
+                self.note_selected = None;
+            }
+        });
         let ch = self.selected;
         if self.multi_channel != ch {
             self.multi.clear();
@@ -57,6 +83,42 @@ impl Studio {
                     }
                     self.commit_notes(ch, notes);
                 }
+            }
+            if ui.button("Duplicate selection").clicked() && !self.multi.is_empty() {
+                let originals: Vec<PianoNote> = self.multi.iter().filter_map(|&i| self.notes[ch].get(i).copied()).collect();
+                if let (Some(start), Some(end)) = (originals.iter().map(|n| n.step).min(), originals.iter().map(|n| n.step + n.length).max()) {
+                    let span = end.saturating_sub(start);
+                    let mut notes = self.notes[ch].clone();
+                    if span > 0 && notes.len() + originals.len() <= 128 {
+                        for mut note in originals {
+                            note.step = note.step.saturating_add(span);
+                            if note.step + note.length <= self.steps { notes.push(note); }
+                        }
+                        self.commit_notes(ch, notes);
+                    }
+                }
+            }
+            if ui.button("Reverse selection").clicked() && !self.multi.is_empty() {
+                let mut notes = self.notes[ch].clone();
+                let selected: Vec<usize> = self.multi.iter().copied().filter(|&i| i < notes.len()).collect();
+                if let (Some(start), Some(end)) = (selected.iter().map(|&i| notes[i].step).min(), selected.iter().map(|&i| notes[i].step + notes[i].length).max()) {
+                    for i in selected {
+                        let note = &mut notes[i];
+                        note.step = start + end.saturating_sub(note.step + note.length);
+                    }
+                    self.commit_notes(ch, notes);
+                }
+            }
+            if ui.button("Legato selection").clicked() && !self.multi.is_empty() {
+                let mut notes = self.notes[ch].clone();
+                let mut selected: Vec<usize> = self.multi.iter().copied().filter(|&i| i < notes.len()).collect();
+                selected.sort_by_key(|&i| (notes[i].step, notes[i].key));
+                let starts: Vec<usize> = selected.iter().map(|&i| notes[i].step).collect();
+                for (rank, &i) in selected.iter().enumerate() {
+                    let next = starts.iter().copied().find(|&step| step > notes[i].step).unwrap_or(self.steps);
+                    notes[i].length = next.saturating_sub(notes[i].step).max(1).min(self.steps - notes[i].step);
+                }
+                self.commit_notes(ch, notes);
             }
             if ui.button("Quantize 1/4").clicked() {
                 let mut notes = self.notes[ch].clone();
@@ -164,7 +226,7 @@ impl Studio {
         });
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(format!("Piano roll — {}", self.names[ch]))
+                egui::RichText::new(format!("Piano Roll — {} / {}", self.pattern_names[self.pattern_id], self.names[ch]))
                     .strong()
                     .color(egui::Color32::LIGHT_GREEN),
             );

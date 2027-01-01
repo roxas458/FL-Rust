@@ -1,5 +1,14 @@
 # FL-Rust changelog
 
+## Pattern workflow and Piano Roll improvements
+
+- Single-click a Playlist pattern clip to select its pattern; double-click it to open Piano Roll for that exact pattern.
+- Double-click a pattern in the pattern bank to select and open it in Piano Roll.
+- Add pattern creation, duplication, deletion and inline renaming with a 64-pattern engine limit.
+- Keep Playlist clip indices and Session Launcher slots consistent when deleting a pattern; remove clips belonging to the deleted pattern.
+- Add pattern and channel selectors inside Piano Roll.
+- Add Duplicate Selection, Reverse Selection and Legato Selection note operations.
+
 ## Usability pass — transport and workspace shortcuts
 
 - Add a Space-bar Play/Stop toggle and keep its state synchronized with the transport buttons.

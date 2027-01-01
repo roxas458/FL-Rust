@@ -21,18 +21,102 @@ impl Studio {
         }
     }
     pub(super) fn choose_pattern(&mut self, id: usize) {
-        if id == self.pattern_id || !self.save_pattern() {
+        if id >= self.bank.len() || id == self.pattern_id || !self.save_pattern() {
+            return;
+        }
+        self.activate_pattern(id);
+    }
+    fn activate_pattern(&mut self, id: usize) {
+        if id >= self.bank.len() || !self.send(Command::SelectPattern(id)) {
             return;
         }
         let p = self.bank[id];
-        if self.send(Command::SelectPattern(id)) {
-            self.pattern_id = id;
-            self.steps = p.steps;
-            self.pattern = p.triggers;
-            self.notes = std::array::from_fn(|ch| p.notes[ch].iter().flatten().copied().collect());
-            self.note_selected = None;
-            self.note_drag = None;
+        self.pattern_id = id;
+        self.steps = p.steps;
+        self.pattern = p.triggers;
+        self.notes = std::array::from_fn(|ch| p.notes[ch].iter().flatten().copied().collect());
+        self.note_selected = None;
+        self.note_drag = None;
+        self.multi.clear();
+        self.piano_offset = 0;
+    }
+    pub(super) fn open_piano_roll(&mut self) {
+        self.piano_open = true;
+        if self.piano_docked {
+            self.workspace_tab = 1;
         }
+    }
+    pub(super) fn create_pattern(&mut self) {
+        if self.bank.len() >= 64 {
+            self.status = "Pattern limit reached (64)".into();
+            return;
+        }
+        if !self.save_pattern() { return; }
+        let id = self.bank.len();
+        let pattern = Pattern::default();
+        if self.send(Command::Store(id, Box::new(pattern))) {
+            self.bank.push(pattern);
+            self.pattern_names.push(format!("Pattern {:02}", id + 1));
+            self.activate_pattern(id);
+            self.status = format!("Created Pattern {:02}", id + 1);
+        }
+    }
+    pub(super) fn duplicate_pattern(&mut self) {
+        if self.bank.len() >= 64 {
+            self.status = "Pattern limit reached (64)".into();
+            return;
+        }
+        if !self.save_pattern() { return; }
+        let source = self.pattern_id;
+        let id = self.bank.len();
+        let pattern = self.bank[source];
+        if self.send(Command::Store(id, Box::new(pattern))) {
+            self.bank.push(pattern);
+            let base = self.pattern_names[source].clone();
+            self.pattern_names.push(format!("{base} Copy"));
+            self.activate_pattern(id);
+            self.status = format!("Duplicated {}", base);
+        }
+    }
+    pub(super) fn delete_pattern(&mut self, id: usize) {
+        if self.bank.len() <= 1 {
+            self.status = "At least one pattern must remain".into();
+            return;
+        }
+        if id >= self.bank.len() || !self.save_pattern() { return; }
+        let old_len = self.bank.len();
+        let old_selected = self.pattern_id;
+        let mut next_bank = self.bank.clone();
+        let mut next_names = self.pattern_names.clone();
+        next_bank.remove(id);
+        next_names.remove(id);
+        // Rewrite engine slots before publishing the new index mapping.
+        for slot in 0..old_len {
+            let value = next_bank.get(slot).copied().unwrap_or_default();
+            if !self.send(Command::Store(slot, Box::new(value))) { return; }
+        }
+        let next_clips: Vec<Clip> = self.clips.iter().filter_map(|clip| {
+            if clip.pattern == id { return None; }
+            let mut clip = *clip;
+            if clip.pattern > id { clip.pattern -= 1; }
+            Some(clip)
+        }).collect();
+        let next_slots = std::array::from_fn(|row| std::array::from_fn(|col| {
+            self.session_slots[row][col].and_then(|slot| {
+                if slot == id { None } else if slot > id { Some(slot - 1) } else { Some(slot) }
+            })
+        }));
+        let next_selected = if old_selected == id { id.min(next_bank.len() - 1) }
+            else if old_selected > id { old_selected - 1 } else { old_selected };
+        self.bank = next_bank;
+        self.pattern_names = next_names;
+        self.session_slots = next_slots;
+        if !self.apply_clips(next_clips) { return; }
+        self.activate_pattern(next_selected);
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.clip_drag = None;
+        self.status = format!("Deleted pattern; {} patterns remain", self.bank.len());
     }
     pub(super) fn commit_clips(&mut self, clips: Vec<Clip>) {
         let old = self.clips.clone();

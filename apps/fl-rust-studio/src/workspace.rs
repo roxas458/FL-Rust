@@ -148,17 +148,47 @@ impl eframe::App for Studio {
         self.mixer_open = mixer_open;
         self.effect_editor(ctx);
         egui::SidePanel::left("pattern_bank")
-            .default_width(115.0)
+            .default_width(190.0)
             .resizable(true)
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("Patterns").strong());
-                for i in 0..self.bank.len() {
-                    if ui
-                        .selectable_label(i == self.pattern_id, &self.pattern_names[i])
-                        .clicked()
-                    {
-                        self.choose_pattern(i);
+                ui.heading(tr(self.russian, "Patterns", "Паттерны"));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("+ New").on_hover_text("Create an empty pattern").clicked() {
+                        self.create_pattern();
                     }
+                    if ui.small_button("Duplicate").clicked() {
+                        self.duplicate_pattern();
+                    }
+                    if ui.small_button("Delete").clicked() {
+                        self.delete_pattern(self.pattern_id);
+                    }
+                });
+                ui.label(format!("{} / 64", self.bank.len()));
+                if let Some(name) = self.pattern_names.get_mut(self.pattern_id) {
+                    ui.label(tr(self.russian, "Pattern name", "Название паттерна"));
+                    ui.text_edit_singleline(name);
+                }
+                if ui.button(tr(self.russian, "Open Piano Roll", "Открыть Piano Roll")).clicked() {
+                    self.open_piano_roll();
+                }
+                ui.separator();
+                let mut selected = None;
+                let mut open_roll = false;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for i in 0..self.bank.len() {
+                        let label = format!("{:02}  {}", i + 1, self.pattern_names[i]);
+                        let response = ui.selectable_label(i == self.pattern_id, label);
+                        if response.double_clicked() {
+                            selected = Some(i);
+                            open_roll = true;
+                        } else if response.clicked() {
+                            selected = Some(i);
+                        }
+                    }
+                });
+                if let Some(id) = selected {
+                    self.choose_pattern(id);
+                    if open_roll { self.open_piano_roll(); }
                 }
             });
         if self.rack_open && self.rack_docked {

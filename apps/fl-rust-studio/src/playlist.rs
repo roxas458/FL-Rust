@@ -304,17 +304,23 @@ impl Studio {
                         clips.remove(i);
                         self.commit_clips(clips.clone());
                     }
-                } else if pos.x >= r.left() + 80.0
-                    && response.clicked()
-                    && clips.len() < 128
-                    && hit(step, track).is_none()
-                {
-                    clips.push(Clip {
-                        pattern: self.pattern_id,
-                        start: step / self.playlist_snap * self.playlist_snap,
-                        track,
-                    });
-                    self.commit_clips(clips.clone());
+                } else if pos.x >= r.left() + 80.0 && response.double_clicked() {
+                    if let Some(i) = hit(step, track) {
+                        let pattern_id = clips[i].pattern;
+                        self.choose_pattern(pattern_id);
+                        self.open_piano_roll();
+                    }
+                } else if pos.x >= r.left() + 80.0 && response.clicked() {
+                    if let Some(i) = hit(step, track) {
+                        self.choose_pattern(clips[i].pattern);
+                    } else if clips.len() < 128 {
+                        clips.push(Clip {
+                            pattern: self.pattern_id,
+                            start: step / self.playlist_snap * self.playlist_snap,
+                            track,
+                        });
+                        self.commit_clips(clips.clone());
+                    }
                 } else if response.drag_started() {
                     let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
                     let (s, t) = locate(origin);
