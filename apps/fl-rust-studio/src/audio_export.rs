@@ -595,8 +595,12 @@ fn export_project(
             engine.render_block(&mut block[..count]);
 
             for frame in &block[..count] {
-                peak = peak.max(frame[0].abs()).max(frame[1].abs());
-                sink.write(*frame).map_err(|error| error.to_string())?;
+                let clean = [
+                    if frame[0].is_finite() { frame[0] } else { 0.0 },
+                    if frame[1].is_finite() { frame[1] } else { 0.0 },
+                ];
+                peak = peak.max(clean[0].abs()).max(clean[1].abs());
+                sink.write(clean).map_err(|error| error.to_string())?;
             }
             rendered += count as u64;
             set_progress(
@@ -622,8 +626,12 @@ fn export_project(
             engine.render_tail_block(&mut block[..count]);
 
             for frame in &block[..count] {
-                peak = peak.max(frame[0].abs()).max(frame[1].abs());
-                sink.write(*frame).map_err(|error| error.to_string())?;
+                let clean = [
+                    if frame[0].is_finite() { frame[0] } else { 0.0 },
+                    if frame[1].is_finite() { frame[1] } else { 0.0 },
+                ];
+                peak = peak.max(clean[0].abs()).max(clean[1].abs());
+                sink.write(clean).map_err(|error| error.to_string())?;
             }
             tailed += count as u64;
             set_progress(
@@ -636,13 +644,25 @@ fn export_project(
     })();
 
     #[cfg(windows)]
-    if let Some(live) = plugins.take() {
+    let plugin_errors = if let Some(live) = plugins.take() {
         let LivePlugins { mut graph, instances } = live;
+        let errors = graph.errors();
         graph.stop_all();
         drop(graph);
         drop(instances);
-    }
+        errors
+    } else {
+        0
+    };
+    #[cfg(not(windows))]
+    let plugin_errors = 0;
+
     render_result?;
+    if plugin_errors > 0 {
+        return Err(format!(
+            "CLAP processing failed {plugin_errors} time(s); output was discarded"
+        ));
+    }
     check_cancel(cancel)?;
 
     let gain = if normalize && peak > 0.0 {
@@ -723,7 +743,7 @@ fn build_plugins(project: &ProjectFile, sample_rate: u32) -> Result<LivePlugins,
                     .map_err(|error| format!("{} parameter {id}: {error}", assignment.plugin_id))?;
             }
         }
-        instance.activate(sample_rate as f64, RENDER_BLOCK)?;
+        instance.activate(sample_rate as f64, RENDER_BLOCK as u32)?;
         let handle = instance.audio_handle().map_err(str::to_owned)?;
         let attached = match assignment.destination {
             Destination::Instrument(channel) => {
@@ -760,5 +780,10 @@ fn build_plugins(project: &ProjectFile, sample_rate: u32) -> Result<LivePlugins,
         return Err("Could not prepare CLAP plugin latency compensation".into());
     }
     graph.start_all();
+    if graph.errors() > 0 {
+        let errors = graph.errors();
+        graph.stop_all();
+        return Err(format!("One or more CLAP plugins failed to start ({errors} error(s))"));
+    }
     Ok(LivePlugins { graph, instances })
 }
