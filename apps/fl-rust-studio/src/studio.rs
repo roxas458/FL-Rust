@@ -2,6 +2,7 @@ use super::*;
 pub(super) struct Studio {
     pub(super) session_slots: [[Option<usize>;8];8],
     pub(super) session_open: bool,
+    pub(super) transport_playing: bool,
     pub(super) plugin_manager: session_view::PluginManager,
     pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
     pub(super) automation_open: bool,
@@ -184,6 +185,7 @@ impl Studio {
             automation_open:false,
             session_slots:[[None;8];8],
             session_open:false,
+            transport_playing:false,
             plugin_manager:Default::default(),
             preview_report: None,
             media: media::Media::default(),

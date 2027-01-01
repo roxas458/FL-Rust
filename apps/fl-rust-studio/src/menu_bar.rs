@@ -216,7 +216,10 @@ impl Studio {
                         env!("CARGO_PKG_VERSION"),
                         " development preview"
                     ));
-                    ui.label("Click a channel to load audio; toggle steps and press Play.");
+                    ui.label("Space: Play / Stop");
+                    ui.label("F5: Playlist · F6: Channel Rack · F7: Piano Roll · F8: Automation");
+                    ui.label("F9: Mixer · F10: Session · F11: Audio Editor · F12: Settings");
+                    ui.label("Ctrl+N: New · Ctrl+O: Open · Ctrl+S: Save · Ctrl+Z: Undo · Ctrl+Y: Redo");
                 });
             });
         });

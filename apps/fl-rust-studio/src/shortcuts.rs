@@ -55,8 +55,19 @@ impl Studio {
             if ctx.input(|i| i.key_pressed(shortcut_key(self.shortcuts[3]))) {
                 self.mixer_open = !self.mixer_open;
             }
+            if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+                if self.transport_playing {
+                    if self.send(Command::Stop) { self.transport_playing = false; }
+                } else if self.save_pattern() && self.send(Command::Play) {
+                    self.transport_playing = true;
+                }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::F8)) { self.automation_open = !self.automation_open; }
+            if ctx.input(|i| i.key_pressed(egui::Key::F10)) { self.session_open = !self.session_open; }
+            if ctx.input(|i| i.key_pressed(egui::Key::F11)) { self.audio_editor.open = !self.audio_editor.open; }
+            if ctx.input(|i| i.key_pressed(egui::Key::F12)) { self.settings_open = !self.settings_open; }
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.send(Command::Stop);
+                if self.send(Command::Stop) { self.transport_playing = false; }
             }
         }
     }

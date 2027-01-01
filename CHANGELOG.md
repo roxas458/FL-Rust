@@ -1,5 +1,12 @@
 # FL-Rust changelog
 
+## Usability pass — transport and workspace shortcuts
+
+- Add a Space-bar Play/Stop toggle and keep its state synchronized with the transport buttons.
+- Add F8 Automation, F10 Session Launcher, F11 Audio Editor and F12 Settings shortcuts.
+- Add direct transport-toolbar access to Session Launcher and Audio Editor.
+- Show the current keyboard shortcut map in Help so essential actions are discoverable.
+
 ## 0.10.0 — Project portability and mixer stems
 
 - Add **Collect project with media**: copy linked sampler and Playlist files into a companion assets folder, deduplicate repeated references, resolve filename collisions and save project-relative paths without moving original sources.

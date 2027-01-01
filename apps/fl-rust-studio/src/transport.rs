@@ -13,11 +13,16 @@ impl Studio {
                         self.song = song;
                     }
                 }
-                if toolbar_icon(ui, 0, false, "Play").clicked() && self.save_pattern() {
-                    self.send(Command::Play);
+                if toolbar_icon(ui, 0, self.transport_playing, "Play (Space)").clicked()
+                    && self.save_pattern()
+                    && self.send(Command::Play)
+                {
+                    self.transport_playing = true;
                 }
-                if toolbar_icon(ui, 1, false, "Stop").clicked() {
-                    self.send(Command::Stop);
+                if toolbar_icon(ui, 1, false, "Stop (Space / Esc)").clicked()
+                    && self.send(Command::Stop)
+                {
+                    self.transport_playing = false;
                 }
                 if ui
                     .selectable_label(self.midi_record, "REC")
@@ -26,7 +31,9 @@ impl Studio {
                 {
                     self.midi_record = !self.midi_record;
                 }
-                if ui.button("Automation").clicked(){self.automation_open=true;}
+                if ui.button("Automation (F8)").clicked(){self.automation_open = !self.automation_open;}
+                if ui.button("Session (F10)").clicked(){self.session_open = !self.session_open;}
+                if ui.button("Audio Editor (F11)").clicked(){self.audio_editor.open = !self.audio_editor.open;}
                 if ui.button("Audio REC").clicked() { self.recorder.open = true; }
                 ui.separator();
                 let mut looping = self.looping;
