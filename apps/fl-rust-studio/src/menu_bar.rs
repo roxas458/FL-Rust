@@ -104,6 +104,28 @@ impl Studio {
                     if ui
                         .button(tr(
                             self.russian,
+                            "Collect project with media...",
+                            "Собрать проект со всеми аудиофайлами...",
+                        ))
+                        .clicked()
+                    {
+                        self.collect_project_with_assets();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(tr(
+                            self.russian,
+                            "Check project assets",
+                            "Проверить ресурсы проекта",
+                        ))
+                        .clicked()
+                    {
+                        self.inspect_project_assets();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(tr(
+                            self.russian,
                             "Open sample folder",
                             "Открыть папку сэмплов",
                         ))

@@ -134,6 +134,7 @@ impl eframe::App for Studio {
         self.session_tools(ctx);
         self.recording_window(ctx);
         self.exporter_window(ctx);
+        self.project_health_window(ctx);
         let mut mixer_open = self.mixer_open;
         if mixer_open && !self.mixer_docked {
             egui::Window::new("Mixer")

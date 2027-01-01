@@ -1,20 +1,26 @@
 # FL-Rust changelog
 
-## 0.9.0 — Offline production render
+## 0.10.0 — Project portability and mixer stems
 
-- Add background offline stereo WAV rendering from saved project state.
-- Add PCM 16-bit, PCM 24-bit and Float32 delivery formats, with sample-rate selection and optional peak normalization.
-- Render pattern arrangements and audio regions against project tempo maps, mixer routing, automation, sampler settings, synthesizers and native effect chains.
-- Add configurable post-arrangement tails so native delay/reverb and Windows CLAP instruments/effects can release naturally.
-- Add cancellation, progress reporting, bounded media decoding and temporary-file output to protect an existing destination from incomplete renders.
-- Extend the shared recording sink with a selectable WAV format and add format/transcode regression tests.
-- Keep the regular recording path Float32-compatible.
+- Add **Collect project with media**: copy linked sampler and Playlist files into a companion assets folder, deduplicate repeated references, resolve filename collisions and save project-relative paths without moving original sources.
+- Add a project asset checker for missing sampler media, Playlist audio and CLAP plugin binaries.
+- Add batch offline mixer-stem export: full Master plus independently rendered used Insert buses, preserving insert effects, sends and effect tails.
+- Stage stem renders in a temporary directory and publish the completed stem folder only after all renders succeed.
+- Add tests for asset collection, duplicate media references, filename collisions, missing source protection, used stem routing and safe output naming.
+- Preserve the original single-file WAV export workflow and all existing project fields.
 
 ### Current limitations
 
-- Offline CLAP rendering is Windows-only. Third-party plug-in behavior still requires validation against the actual plug-in and host environment.
+- Offline CLAP rendering is Windows-only. CLAP plug-ins remain external dependencies when collecting project files.
 - Project media decoding is capped at 64 million stereo frames in the offline cache.
 - Hardware playback and third-party plug-in compatibility are not verified by the CI build.
+
+## 0.9.0 — Offline production render
+
+- Add background offline stereo WAV rendering from saved project state.
+- Add PCM 16-bit, PCM 24-bit and Float32 delivery formats, sample-rate selection and optional peak normalization.
+- Render pattern arrangements and audio regions against project tempo maps, mixer routing, automation, sampler settings, synthesizers and native effect chains.
+- Add configurable post-arrangement effect tails, cancellation, progress reporting and bounded media decoding.
 
 ## 0.8.0 — CLAP integration and latency compensation
 

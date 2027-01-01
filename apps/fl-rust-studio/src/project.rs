@@ -383,3 +383,405 @@ impl Studio {
         Ok(())
     }
 }
+
+
+#[derive(Clone, Default)]
+pub(super) struct ProjectHealthReport {
+    pub(super) checked: usize,
+    pub(super) missing: Vec<String>,
+}
+
+impl Studio {
+    pub(super) fn inspect_project_assets(&mut self) {
+        let project = self.project_data();
+        let mut report = ProjectHealthReport::default();
+
+        for (channel, path) in project.sample_paths.iter().enumerate() {
+            if let Some(path) = path {
+                report.checked += 1;
+                if !path.is_file() {
+                    report.missing.push(format!(
+                        "Channel {} sample: {}",
+                        channel + 1,
+                        path.display()
+                    ));
+                }
+            }
+        }
+        for (index, region) in project.audio.iter().enumerate() {
+            report.checked += 1;
+            if !region.path.is_file() {
+                report.missing.push(format!(
+                    "Playlist audio {}: {}",
+                    index + 1,
+                    region.path.display()
+                ));
+            }
+        }
+        for assignment in &project.plugins {
+            report.checked += 1;
+            if !assignment.path.exists() {
+                report.missing.push(format!(
+                    "CLAP plugin {}: {}",
+                    assignment.plugin_id,
+                    assignment.path.display()
+                ));
+            }
+        }
+        self.project_health = Some(report);
+    }
+
+    pub(super) fn project_health_window(&mut self, ctx: &egui::Context) {
+        let Some(report) = self.project_health.clone() else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(tr(
+            self.russian,
+            "Project asset check",
+            "Проверка ресурсов проекта",
+        ))
+        .open(&mut open)
+        .default_size([620.0, 360.0])
+        .resizable(true)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{}: {}",
+                    tr(self.russian, "References checked", "Проверено ресурсов"),
+                    report.checked
+                ));
+                ui.separator();
+                if report.missing.is_empty() {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_GREEN,
+                        tr(self.russian, "All linked assets found", "Все связанные ресурсы найдены"),
+                    );
+                } else {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!(
+                            "{} {}",
+                            report.missing.len(),
+                            tr(self.russian, "missing", "отсутствует")
+                        ),
+                    );
+                }
+            });
+            ui.separator();
+            if report.missing.is_empty() {
+                ui.label(tr(
+                    self.russian,
+                    "This project is ready to open with its linked media and plugin files.",
+                    "Все связанные аудиофайлы и файлы плагинов доступны.",
+                ));
+            } else {
+                ui.label(tr(
+                    self.russian,
+                    "These files could not be found. Relink or restore them before playback or export.",
+                    "Эти файлы не найдены. Восстановите их или перепривяжите перед воспроизведением и экспортом.",
+                ));
+                egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
+                    for item in &report.missing {
+                        ui.label(item);
+                    }
+                });
+            }
+            ui.separator();
+            ui.small(tr(
+                self.russian,
+                "CLAP plug-in binaries are external dependencies and are not copied when collecting project assets.",
+                "Файлы CLAP-плагинов остаются внешними зависимостями и не копируются при сборе ресурсов проекта.",
+            ));
+        });
+        if !open {
+            self.project_health = None;
+        }
+    }
+
+    pub(super) fn collect_project_with_assets(&mut self) {
+        if self.media.busy() {
+            self.status = tr(
+                self.russian,
+                "Wait for media import to finish before collecting the project.",
+                "Дождитесь завершения импорта аудио перед сбором проекта.",
+            )
+            .into();
+            return;
+        }
+        let Some(mut destination) = rfd::FileDialog::new()
+            .add_filter("FL Rust project", &["flrust"])
+            .set_file_name("Project.flrust")
+            .save_file()
+        else {
+            return;
+        };
+        if !destination
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("flrust"))
+        {
+            destination.set_extension("flrust");
+        }
+        if destination.exists()
+            && rfd::MessageDialog::new()
+                .set_title("Replace project?")
+                .set_description(format!("Replace {}?", destination.display()))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                != rfd::MessageDialogResult::Yes
+        {
+            return;
+        }
+
+        let (project, assets_dir, copied) =
+            match copy_project_assets(self.project_data(), &destination) {
+                Ok(result) => result,
+                Err(error) => {
+                    self.status = format!("Collect project failed: {error}");
+                    return;
+                }
+            };
+        match storage::write(&destination, project, true) {
+            Ok(()) => {
+                self.project_path = Some(destination.clone());
+                self.saved_snapshot = serde_json::to_vec(&self.project_data()).ok();
+                self.status = if let Some(folder) = assets_dir {
+                    format!(
+                        "Portable project saved: {} ({} unique media files in {})",
+                        destination.display(),
+                        copied,
+                        folder.display()
+                    )
+                } else {
+                    format!("Project saved: {} (no external media files)", destination.display())
+                };
+            }
+            Err(error) => {
+                if let Some(folder) = assets_dir {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
+                self.status = format!("Collect project failed: {error}");
+            }
+        }
+    }
+}
+
+/// Copy all sampler and Playlist source files beside a new project file.
+/// Duplicate references share one copied file; CLAP binaries remain external.
+fn copy_project_assets(
+    mut project: ProjectFile,
+    destination: &std::path::Path,
+) -> Result<(ProjectFile, Option<std::path::PathBuf>, usize), String> {
+    use std::collections::{HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+
+    let mut sources = Vec::<PathBuf>::new();
+    sources.extend(project.sample_paths.iter().flatten().cloned());
+    sources.extend(project.audio.iter().map(|region| region.path.clone()));
+
+    let mut canonical_to_name = HashMap::<PathBuf, String>::new();
+    let mut used_names = HashSet::<String>::new();
+    let mut copies = Vec::<(PathBuf, String)>::new();
+
+    for source in sources {
+        let canonical = std::fs::canonicalize(&source)
+            .map_err(|error| format!("{}: {error}", source.display()))?;
+        if !canonical.is_file() {
+            return Err(format!("Not a regular media file: {}", source.display()));
+        }
+        if canonical_to_name.contains_key(&canonical) {
+            continue;
+        }
+        let file_name = unique_media_filename(&canonical, &mut used_names);
+        canonical_to_name.insert(canonical.clone(), file_name.clone());
+        copies.push((canonical, file_name));
+    }
+
+    if copies.is_empty() {
+        return Ok((project, None, 0));
+    }
+
+    let parent = destination.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let stem = destination
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("Project");
+    let base_folder = format!("{}_assets", safe_folder_name(stem));
+    let mut suffix = 1usize;
+    let (assets_dir, folder_name) = loop {
+        let name = if suffix == 1 {
+            base_folder.clone()
+        } else {
+            format!("{base_folder}_{suffix}")
+        };
+        let path = parent.join(&name);
+        match std::fs::create_dir(&path) {
+            Ok(()) => break (path, name),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                suffix += 1;
+            }
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+    };
+
+    let copy_result = (|| -> Result<(), String> {
+        for (source, name) in &copies {
+            std::fs::copy(source, assets_dir.join(name)).map_err(|error| {
+                format!("Copy {} failed: {error}", source.display())
+            })?;
+        }
+
+        let rewrite = |path: &mut PathBuf| -> Result<(), String> {
+            let canonical = std::fs::canonicalize(&*path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let name = canonical_to_name
+                .get(&canonical)
+                .ok_or_else(|| format!("Media reference was not collected: {}", path.display()))?;
+            *path = Path::new(&folder_name).join(name);
+            Ok(())
+        };
+
+        for path in project.sample_paths.iter_mut().flatten() {
+            rewrite(path)?;
+        }
+        for region in &mut project.audio {
+            rewrite(&mut region.path)?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = copy_result {
+        let _ = std::fs::remove_dir_all(&assets_dir);
+        return Err(error);
+    }
+
+    Ok((project, Some(assets_dir), copies.len()))
+}
+
+fn unique_media_filename(
+    path: &std::path::Path,
+    used: &mut std::collections::HashSet<String>,
+) -> String {
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "media.bin".into());
+    let stem = path
+        .file_stem()
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "media".into());
+    let extension = path
+        .extension()
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty());
+
+    let mut candidate = name;
+    let mut index = 2usize;
+    loop {
+        if used.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        candidate = match &extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        index += 1;
+    }
+}
+
+fn safe_folder_name(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                character
+            } else if character.is_whitespace() {
+                '_'
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches('_');
+    if cleaned.is_empty() {
+        "Project".into()
+    } else {
+        cleaned.chars().take(64).collect()
+    }
+}
+
+#[cfg(test)]
+mod project_asset_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn collects_and_deduplicates_sampler_and_playlist_sources() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("loop.wav");
+        std::fs::write(&source, b"test media bytes").unwrap();
+
+        let mut project = ProjectFile::empty();
+        project.sample_paths[0] = Some(source.clone());
+        project.audio.push(media::Region {
+            path: source.clone(),
+            clip: fl_rust_audio::audio_clip::AudioClip {
+                start: 0.0,
+                length: 4.0,
+                offset: 0.0,
+                track: 0,
+                bus: 0,
+                gain: 1.0,
+                pan: 0.0,
+                fade_in: 0.0,
+                fade_out: 0.0,
+            },
+        });
+
+        let destination = directory.path().join("Song.flrust");
+        let (collected, assets_dir, count) =
+            copy_project_assets(project, &destination).unwrap();
+        assert_eq!(count, 1);
+        let assets_dir = assets_dir.unwrap();
+        assert!(assets_dir.join("loop.wav").is_file());
+        assert_eq!(collected.sample_paths[0].as_deref(), Some(Path::new("Song_assets/loop.wav")));
+        assert_eq!(collected.audio[0].path, Path::new("Song_assets/loop.wav"));
+    }
+
+    #[test]
+    fn preserves_same_named_files_from_different_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = directory.path().join("a");
+        let b = directory.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("take.wav"), b"one").unwrap();
+        std::fs::write(b.join("take.wav"), b"two").unwrap();
+
+        let mut project = ProjectFile::empty();
+        project.sample_paths[0] = Some(a.join("take.wav"));
+        project.sample_paths[1] = Some(b.join("take.wav"));
+        let (collected, assets_dir, count) =
+            copy_project_assets(project, &directory.path().join("Song.flrust")).unwrap();
+        assert_eq!(count, 2);
+        let assets_dir = assets_dir.unwrap();
+        assert_ne!(collected.sample_paths[0], collected.sample_paths[1]);
+        assert_eq!(std::fs::read(assets_dir.join("take.wav")).unwrap(), b"one");
+        assert_eq!(std::fs::read(assets_dir.join("take (2).wav")).unwrap(), b"two");
+    }
+
+    #[test]
+    fn missing_source_aborts_without_creating_asset_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut project = ProjectFile::empty();
+        project.sample_paths[0] = Some(directory.path().join("missing.wav"));
+        assert!(
+            copy_project_assets(project, &directory.path().join("Song.flrust")).is_err()
+        );
+        assert!(!directory.path().join("Song_assets").exists());
+    }
+}

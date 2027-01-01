@@ -25,6 +25,7 @@ pub(super) struct Exporter {
     format: WavFormat,
     normalize: bool,
     tail_seconds: f32,
+    stems: bool,
     task: Option<ExportTask>,
 }
 
@@ -36,6 +37,7 @@ impl Default for Exporter {
             format: WavFormat::Float32,
             normalize: true,
             tail_seconds: 2.0,
+            stems: false,
             task: None,
         }
     }
@@ -79,9 +81,26 @@ impl Studio {
                 .show(ctx, |ui| {
                     ui.label(tr(
                         self.russian,
-                        "Render the complete arrangement to a stereo WAV file.",
-                        "Рендер всей аранжировки в стереофайл WAV.",
+                        "Render the arrangement offline without recording the live output.",
+                        "Офлайн-рендер аранжировки без записи сигнала с аудиоустройства.",
                     ));
+                    if self.exporter.task.is_none() {
+                        ui.checkbox(
+                            &mut self.exporter.stems,
+                            tr(
+                                self.russian,
+                                "Export mixer stems (Master + used inserts)",
+                                "Экспортировать дорожки микшера (Master + используемые Insert)",
+                            ),
+                        );
+                        if self.exporter.stems {
+                            ui.small(tr(
+                                self.russian,
+                                "Each used mixer insert is rendered separately with its own effects and send routing.",
+                                "Каждый используемый Insert будет отрендерен отдельно со своими эффектами и посылами.",
+                            ));
+                        }
+                    }
                     ui.separator();
 
                     if let Some(task) = &self.exporter.task {
@@ -179,7 +198,11 @@ impl Studio {
                         if ui
                             .add_enabled(
                                 !busy && !unsupported_plugins,
-                                egui::Button::new(tr(self.russian, "Export WAV…", "Экспортировать WAV…")),
+                                egui::Button::new(if self.exporter.stems {
+                                    tr(self.russian, "Export stems…", "Экспортировать дорожки…")
+                                } else {
+                                    tr(self.russian, "Export WAV…", "Экспортировать WAV…")
+                                }),
                             )
                             .clicked()
                         {
@@ -208,29 +231,38 @@ impl Studio {
             .into();
             return;
         }
-        let Some(mut destination) = rfd::FileDialog::new()
-            .add_filter("WAV audio", &["wav"])
-            .set_file_name("Mixdown.wav")
-            .save_file()
-        else {
-            return;
+        let stems = self.exporter.stems;
+        let destination = if stems {
+            let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+                return;
+            };
+            folder
+        } else {
+            let Some(mut path) = rfd::FileDialog::new()
+                .add_filter("WAV audio", &["wav"])
+                .set_file_name("Mixdown.wav")
+                .save_file()
+            else {
+                return;
+            };
+            if !path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+            {
+                path.set_extension("wav");
+            }
+            if path.exists()
+                && rfd::MessageDialog::new()
+                    .set_title("Overwrite WAV?")
+                    .set_description(format!("Replace {}?", path.display()))
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show()
+                    != rfd::MessageDialogResult::Yes
+            {
+                return;
+            }
+            path
         };
-        if !destination
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
-        {
-            destination.set_extension("wav");
-        }
-        if destination.exists()
-            && rfd::MessageDialog::new()
-                .set_title("Overwrite WAV?")
-                .set_description(format!("Replace {}?", destination.display()))
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                != rfd::MessageDialogResult::Yes
-        {
-            return;
-        }
 
         #[cfg(windows)]
         if !self.plugin_manager.assignments.is_empty()
@@ -258,16 +290,30 @@ impl Studio {
         let spawned = std::thread::Builder::new()
             .name("flrust-offline-render".into())
             .spawn(move || {
-                let result = export_project(
-                    project,
-                    &destination,
-                    rate,
-                    format,
-                    normalize,
-                    tail_seconds,
-                    &worker_progress,
-                    &worker_cancel,
-                );
+                let result = if stems {
+                    export_stems(
+                        project,
+                        &destination,
+                        rate,
+                        format,
+                        normalize,
+                        tail_seconds,
+                        &worker_progress,
+                        &worker_cancel,
+                    )
+                } else {
+                    export_project(
+                        project,
+                        &destination,
+                        rate,
+                        format,
+                        normalize,
+                        tail_seconds,
+                        None,
+                        &worker_progress,
+                        &worker_cancel,
+                    )
+                };
                 let _ = tx.send(result);
             });
         match spawned {
@@ -287,6 +333,181 @@ impl Studio {
             }
             Err(error) => self.status = format!("Cannot start export worker: {error}"),
         }
+    }
+}
+
+
+fn used_stem_buses(project: &ProjectFile) -> Vec<usize> {
+    let mut used = [false; 32];
+    for channel in 0..32 {
+        if project.active.get(channel).copied().unwrap_or(false) {
+            if let Some(&bus) = project.routing.get(channel) {
+                if bus < 32 {
+                    used[bus] = true;
+                }
+            }
+        }
+    }
+    for region in &project.audio {
+        if region.clip.valid() && region.clip.bus < 32 {
+            used[region.clip.bus] = true;
+        }
+    }
+    // Include downstream insert buses that receive sends from an already-used bus.
+    for _ in 0..32 {
+        let before = used;
+        for from in 0..32 {
+            if !before[from] {
+                continue;
+            }
+            if let Some(sends) = project.sends.get(from) {
+                for (to, gain) in sends.iter().copied().enumerate() {
+                    if to < 32 && gain.is_finite() && gain > 0.0 {
+                        used[to] = true;
+                    }
+                }
+            }
+        }
+        if before == used {
+            break;
+        }
+    }
+    used.iter()
+        .enumerate()
+        .filter_map(|(bus, present)| present.then_some(bus))
+        .collect()
+}
+
+fn safe_stem_filename(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, ' ' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches(|character| matches!(character, ' ' | '.' | '_'));
+    let cleaned: String = cleaned.chars().take(48).collect();
+    if cleaned.is_empty() { "Insert".into() } else { cleaned }
+}
+
+fn export_stems(
+    project: ProjectFile,
+    parent: &Path,
+    sample_rate: u32,
+    format: WavFormat,
+    normalize: bool,
+    tail_seconds: f32,
+    progress: &AtomicU32,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
+    check_cancel(cancel)?;
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let buses = used_stem_buses(&project);
+    let total = buses.len() + 1; // Full master plus each used insert.
+    let staging = tempfile::Builder::new()
+        .prefix(".flrust-stems-")
+        .tempdir_in(parent)
+        .map_err(|error| error.to_string())?;
+
+    for index in 0..total {
+        check_cancel(cancel)?;
+        let stem_bus = if index == 0 { None } else { Some(buses[index - 1]) };
+        let filename = match stem_bus {
+            None => "Master.wav".to_owned(),
+            Some(bus) => {
+                let name = project
+                    .bus_names
+                    .get(bus)
+                    .map(String::as_str)
+                    .unwrap_or("Insert");
+                format!("{:02} - {}.wav", bus + 1, safe_stem_filename(name))
+            }
+        };
+        let item_progress = AtomicU32::new(0.0_f32.to_bits());
+        let target = staging.path().join(filename);
+        export_project(
+            project.clone(),
+            &target,
+            sample_rate,
+            format,
+            normalize,
+            tail_seconds,
+            stem_bus,
+            &item_progress,
+            cancel,
+        )?;
+        let fraction = f32::from_bits(item_progress.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+        set_progress(progress, (index as f32 + fraction) / total as f32);
+    }
+
+    check_cancel(cancel)?;
+    let staging_path = staging.keep();
+    let mut suffix = 1usize;
+    loop {
+        let name = if suffix == 1 {
+            "FL Rust Stems".to_owned()
+        } else {
+            format!("FL Rust Stems ({suffix})")
+        };
+        let destination = parent.join(name);
+        if destination.exists() {
+            suffix += 1;
+            continue;
+        }
+        match std::fs::rename(&staging_path, &destination) {
+            Ok(()) => {
+                set_progress(progress, 1.0);
+                return Ok(destination);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                suffix += 1;
+            }
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&staging_path);
+                return Err(error.to_string());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stem_export_tests {
+    use super::*;
+
+    #[test]
+    fn stem_list_contains_active_routes_and_downstream_sends() {
+        let mut project = ProjectFile::empty();
+        project.active.fill(false);
+        project.active[3] = true;
+        project.routing[3] = 2;
+        project.sends.resize(32, [0.0; 32]);
+        project.sends[2][4] = 0.5;
+        project.sends[4][7] = 0.25;
+        assert_eq!(used_stem_buses(&project), vec![2, 4, 7]);
+    }
+
+    #[test]
+    fn stem_list_includes_playlist_bus() {
+        let mut project = ProjectFile::empty();
+        project.active.fill(false);
+        project.audio.push(media::Region {
+            path: PathBuf::from("audio.wav"),
+            clip: fl_rust_audio::audio_clip::AudioClip {
+                start: 0.0, length: 4.0, offset: 0.0, track: 0, bus: 9,
+                gain: 1.0, pan: 0.0, fade_in: 0.0, fade_out: 0.0,
+            },
+        });
+        assert_eq!(used_stem_buses(&project), vec![9]);
+    }
+
+    #[test]
+    fn stem_filename_is_safe_and_never_empty() {
+        assert_eq!(safe_stem_filename("Bass / Lead"), "Bass _ Lead");
+        assert_eq!(safe_stem_filename("..."), "Insert");
     }
 }
 
@@ -346,6 +567,7 @@ fn export_project(
     format: WavFormat,
     normalize: bool,
     tail_seconds: f32,
+    stem_bus: Option<usize>,
     progress: &AtomicU32,
     cancel: &AtomicBool,
 ) -> Result<PathBuf, String> {
@@ -354,6 +576,15 @@ fn export_project(
         return Err("Invalid project tempo or output sample rate".into());
     }
     fl_rust_audio::plugin_host::project::validate(&project.plugins).map_err(str::to_owned)?;
+    if let Some(bus) = stem_bus {
+        if bus >= 32 || project.mixer.len() != 33 {
+            return Err("Invalid mixer stem selection".into());
+        }
+        for strip in project.mixer.iter_mut().take(32) {
+            strip.solo = false;
+        }
+        project.mixer[bus].solo = true;
+    }
     if project.active.len() != 32
         || project.gain.len() != 32
         || project.pan.len() != 32

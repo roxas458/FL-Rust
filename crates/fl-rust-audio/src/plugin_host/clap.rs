@@ -101,7 +101,7 @@ impl Module{
  pub fn instantiate(self:&std::rc::Rc<Self>,id:&str)->Result<Instance,String>{
   let id=CString::new(id).map_err(|_|"Invalid plugin ID")?;
   let mut requests=Box::new(AtomicU32::new(0));
-  let host=Box::new(Host{version:Version{major:1,minor:2,revision:0},data:(&mut *requests as *mut AtomicU32).cast(),name:c"FL Rust Studio".as_ptr(),vendor:c"FL Rust Studio".as_ptr(),url:c"https://github.com/roxas458/FL-Rust".as_ptr(),version_text:c"0.9.0-dev".as_ptr(),extension:no_extension,restart,process:wake,callback});
+  let host=Box::new(Host{version:Version{major:1,minor:2,revision:0},data:(&mut *requests as *mut AtomicU32).cast(),name:c"FL Rust Studio".as_ptr(),vendor:c"FL Rust Studio".as_ptr(),url:c"https://github.com/roxas458/FL-Rust".as_ptr(),version_text:c"0.10.0-dev".as_ptr(),extension:no_extension,restart,process:wake,callback});
   let create=unsafe{self.factory.as_ref()}.create.ok_or("Missing create_plugin")?;
   let plugin=NonNull::new(unsafe{create(self.factory.as_ptr(),&*host,id.as_ptr())}.cast_mut()).ok_or("Plugin creation failed")?;
   let instance=Instance{plugin,_module:self.clone(),_host:host,requests,lease:std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),active:false,running:false,max_frames:0,inputs:0};

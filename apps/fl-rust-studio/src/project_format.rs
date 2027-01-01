@@ -1,11 +1,11 @@
 use super::*;
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ProjectPattern {
     pub(super) steps: usize,
     pub(super) triggers: Vec<Vec<bool>>,
     pub(super) notes: Vec<Vec<PianoNote>>,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ProjectFile {
     #[serde(default)]
     pub(super) plugins: Vec<fl_rust_audio::plugin_host::project::Assignment>,
