@@ -5,7 +5,7 @@ impl Engine {
             .arrangement
             .iter()
             .flatten()
-            .map(|c| c.start + self.patterns[c.pattern].steps)
+            .map(|c| c.start + c.effective_length(self.patterns[c.pattern].steps))
             .chain(
                 self.audio_clips
                     .iter()
@@ -80,7 +80,7 @@ impl Engine {
         if clips
             .iter()
             .flatten()
-            .any(|c| c.pattern >= self.patterns.len() || c.start >= 4096 || c.track >= 128)
+            .any(|c| c.pattern >= self.patterns.len() || !c.valid_for(self.patterns[c.pattern].steps))
         {
             return false;
         }

@@ -71,10 +71,12 @@ impl Engine {
                     if absolute < clip.start {
                         continue;
                     }
-                    let local = absolute - clip.start;
-                    if local >= self.patterns[clip.pattern].steps {
-                        continue;
-                    }
+                    let relative = absolute - clip.start;
+                    let pattern_steps = self.patterns[clip.pattern].steps;
+                    let clip_length = clip.effective_length(pattern_steps);
+                    if relative >= clip_length { continue; }
+                    let local = clip.source_step(relative, pattern_steps);
+                    let clip_remaining = clip_length - relative;
                     for ch in 0..32 {
                         if !self.active[ch] {
                             continue;
@@ -98,10 +100,7 @@ impl Engine {
                                         ch,
                                         n.key,
                                         n.velocity,
-                                        n.length.min(self.patterns[clip.pattern].steps - local)
-                                            as f64
-                                            * 15.0
-                                            / self.bpm,
+                                        n.length.min(pattern_steps - local).min(clip_remaining) as f64 * 15.0 / self.bpm,
                                     );
                                 }
                             }

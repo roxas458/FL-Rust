@@ -118,7 +118,47 @@ pub struct Clip {
     pub pattern: usize,
     pub start: usize,
     pub track: usize,
+    /// Visible arrangement duration in sequencer steps. Zero means the pattern's natural remaining length.
+    #[serde(default)]
+    pub length: usize,
+    /// Source step at the left edge of this clip. Cropping does not edit the source pattern.
+    #[serde(default)]
+    pub offset: usize,
 }
+impl Clip {
+    pub fn effective_length(self, pattern_steps: usize) -> usize {
+        if self.length == 0 { pattern_steps.saturating_sub(self.offset) } else { self.length }
+    }
+    pub fn source_step(self, relative_step: usize, pattern_steps: usize) -> usize {
+        if pattern_steps == 0 { 0 } else { (self.offset + relative_step % pattern_steps) % pattern_steps }
+    }
+    pub fn valid_for(self, pattern_steps: usize) -> bool {
+        if pattern_steps == 0 || self.offset >= pattern_steps || self.track >= 128 || self.start >= 4096 { return false; }
+        let length = self.effective_length(pattern_steps);
+        length > 0 && length <= 4096 && self.start.saturating_add(length) <= 4096
+    }
+}
+#[cfg(test)]
+mod arrangement_clip_tests {
+    use super::*;
+    #[test]
+    fn legacy_clip_defaults_to_pattern_length_and_round_trips() {
+        let clip: Clip = serde_json::from_str(r#"{"pattern":0,"start":16,"track":2}"#).unwrap();
+        assert_eq!(clip.effective_length(32), 32);
+        assert_eq!(clip.offset, 0);
+        let round_trip: Clip = serde_json::from_str(&serde_json::to_string(&clip).unwrap()).unwrap();
+        assert_eq!(round_trip, clip);
+    }
+    #[test]
+    fn cropped_clip_wraps_source_and_validates_bounds() {
+        let clip = Clip { pattern: 0, start: 8, track: 1, length: 20, offset: 12 };
+        assert!(clip.valid_for(16));
+        assert_eq!(clip.source_step(0, 16), 12);
+        assert_eq!(clip.source_step(4, 16), 0);
+        assert!(!Clip { start: 4090, length: 12, ..clip }.valid_for(16));
+    }
+}
+
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MixerStrip {
     pub gain: f32,

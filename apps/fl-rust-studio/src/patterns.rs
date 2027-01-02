@@ -1,4 +1,23 @@
 use super::*;
+
+pub(super) fn resize_clip_right(mut clip: Clip, delta: i32, pattern_steps: usize) -> Clip {
+    let current = clip.effective_length(pattern_steps) as i32;
+    let maximum = 4096usize.saturating_sub(clip.start).max(1) as i32;
+    clip.length = (current + delta).clamp(1, maximum) as usize;
+    clip
+}
+
+pub(super) fn trim_clip_left(mut clip: Clip, delta: i32, pattern_steps: usize) -> Clip {
+    if pattern_steps == 0 { return clip; }
+    let current = clip.effective_length(pattern_steps);
+    let earliest = clip.start as i32;
+    let delta = delta.clamp(-earliest, current.saturating_sub(1) as i32);
+    clip.start = (clip.start as i32 + delta) as usize;
+    clip.length = (current as i32 - delta) as usize;
+    clip.offset = (clip.offset as i32 + delta).rem_euclid(pattern_steps as i32) as usize;
+    clip
+}
+
 impl Studio {
     pub(super) fn snapshot(&self) -> Pattern {
         let mut p = Pattern::default();
@@ -126,7 +145,33 @@ impl Studio {
         }
     }
     pub(super) fn selected_clip_length(&self, clip: Clip) -> usize {
-        self.bank.get(clip.pattern).map_or(16, |pattern| pattern.steps)
+        self.bank.get(clip.pattern).map_or(16, |pattern| clip.effective_length(pattern.steps))
+    }
+    pub(super) fn set_pattern_steps(&mut self, steps: usize) {
+        if ![16, 32, 64].contains(&steps) || steps == self.steps { return; }
+        let mut pattern = self.snapshot();
+        pattern.steps = steps;
+        for channel in 0..32 {
+            for step in steps..64 { pattern.triggers[channel][step] = false; }
+            let mut compact = [None; 128];
+            let mut count = 0usize;
+            for mut note in pattern.notes[channel].iter().flatten().copied() {
+                if note.step >= steps { continue; }
+                note.length = note.length.min(steps - note.step).max(1);
+                if count < compact.len() { compact[count] = Some(note); count += 1; }
+            }
+            pattern.notes[channel] = compact;
+        }
+        if self.send(Command::Store(self.pattern_id, Box::new(pattern))) {
+            self.bank[self.pattern_id] = pattern;
+            self.steps = steps;
+            self.pattern = pattern.triggers;
+            self.notes = std::array::from_fn(|ch| pattern.notes[ch].iter().flatten().copied().collect());
+            self.multi.clear();
+            self.note_selected = None;
+            self.piano_cursor_step = self.piano_cursor_step.min(steps.saturating_sub(1));
+            self.status = format!("Pattern length changed to {steps} steps");
+        }
     }
     pub(super) fn duplicate_selected_clip(&mut self) {
         let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) else {
@@ -135,7 +180,11 @@ impl Studio {
         };
         if self.clips.len() >= 128 { self.status = "Playlist clip limit: 128".into(); return; }
         let mut clip = self.clips[index];
-        clip.start = clip.start.saturating_add(self.selected_clip_length(clip)).min(4095);
+        clip.start = clip.start.saturating_add(self.selected_clip_length(clip));
+        if clip.start.saturating_add(self.selected_clip_length(clip)) > 4096 {
+            self.status = "Not enough arrangement space to duplicate this clip".into();
+            return;
+        }
         let mut next = self.clips.clone();
         next.push(clip);
         let new_index = next.len() - 1;
@@ -161,6 +210,10 @@ impl Studio {
             .unwrap_or_else(|| clip.start.saturating_add(self.selected_clip_length(clip)));
         let snap = self.playlist_snap.max(1);
         clip.start = ((start / snap) * snap).min(4095);
+        if clip.start.saturating_add(self.selected_clip_length(clip)) > 4096 {
+            self.status = "Not enough arrangement space to paste this clip".into();
+            return;
+        }
         let mut next = self.clips.clone();
         next.push(clip);
         let new_index = next.len() - 1;
@@ -171,7 +224,7 @@ impl Studio {
         if clips.len() > 128
             || clips
                 .iter()
-                .any(|c| c.pattern >= self.bank.len() || c.track >= 128 || c.start >= 4096)
+                .any(|c| c.pattern >= self.bank.len() || !c.valid_for(self.bank[c.pattern].steps))
         {
             self.status = "Invalid playlist clip".into();
             return false;
@@ -186,5 +239,32 @@ impl Studio {
         } else {
             false
         }
+    }
+}
+
+
+#[cfg(test)]
+mod clip_trim_tests {
+    use super::*;
+    fn clip() -> Clip { Clip { pattern: 0, start: 32, track: 1, length: 16, offset: 4 } }
+    #[test]
+    fn right_edge_resizes_without_changing_source_offset() {
+        let grown = resize_clip_right(clip(), 8, 16);
+        assert_eq!(grown.length, 24);
+        assert_eq!(grown.offset, 4);
+        let shortened = resize_clip_right(grown, -20, 16);
+        assert_eq!(shortened.length, 4);
+        assert_eq!(shortened.offset, 4);
+    }
+    #[test]
+    fn left_trim_moves_start_and_source_together() {
+        let trimmed = trim_clip_left(clip(), 4, 16);
+        assert_eq!(trimmed.start, 36);
+        assert_eq!(trimmed.length, 12);
+        assert_eq!(trimmed.offset, 8);
+        let extended = trim_clip_left(trimmed, -8, 16);
+        assert_eq!(extended.start, 28);
+        assert_eq!(extended.length, 20);
+        assert_eq!(extended.offset, 0);
     }
 }
