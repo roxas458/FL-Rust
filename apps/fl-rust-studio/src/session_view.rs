@@ -89,6 +89,22 @@ impl Studio{
     if ui.button("Stop all").clicked(){self.send(Command::Stop);}
     ui.checkbox(&mut self.session_recording,"Record Session launches into Arrangement");
     ui.horizontal_wrapped(|ui|{
+     ui.label("Launch quantization");
+     egui::ComboBox::from_id_salt("session_launch_quant")
+      .selected_text(match self.session_quant {
+       q if (q-0.25).abs()<0.001 => "1/16 note",
+       q if (q-0.5).abs()<0.001 => "1/8 note",
+       q if (q-1.0).abs()<0.001 => "1 beat",
+       q if (q-2.0).abs()<0.001 => "1/2 bar",
+       q if (q-4.0).abs()<0.001 => "1 bar",
+       q if (q-8.0).abs()<0.001 => "2 bars",
+       _ => "4 bars",
+      })
+      .show_ui(ui,|ui|{
+       for (value,label) in [(0.25,"1/16 note"),(0.5,"1/8 note"),(1.0,"1 beat"),(2.0,"1/2 bar"),(4.0,"1 bar"),(8.0,"2 bars"),(16.0,"4 bars")] {
+        ui.selectable_value(&mut self.session_quant,value,label);
+       }
+      });
      if ui.button("Sync Arrangement → Launcher").clicked(){self.session_slots=launcher_from_arrangement(&self.clips,self.bank.len());self.status="Session Launcher rebuilt from the first eight Arrangement tracks and scenes".into();}
      if ui.button("Merge Launcher → Arrangement").clicked(){
       let generated=clips_from_launcher(&self.session_slots,self.bank.len());let mut merged=self.clips.clone();
@@ -121,9 +137,12 @@ impl Studio{
      }
     });
     if let Some(a)=launch{
-     if self.save_pattern()&&self.send(Command::SessionLaunch(a,4.))&&self.session_recording{
+     if self.save_pattern()&&self.send(Command::SessionLaunch(a,self.session_quant.clamp(0.25,64.0)))&&self.session_recording{
       let beat=f32::from_bits(self.meter.beat.load(Ordering::Relaxed)) as f64;
-      let start=(((beat/4.0)-0.00001).ceil().max(0.0) as usize).saturating_mul(16).min(4095);
+      let quant=self.session_quant.clamp(0.25,64.0);
+      let launch_beat=((beat/quant)-0.00001).ceil().max(0.0)*quant;
+      let start=(launch_beat*4.0).round().max(0.0) as usize;
+      let start=start.min(4095);
       let steps=self.bank.iter().map(|p|p.steps).collect::<Vec<_>>();
       self.commit_clips(record_launcher_actions(self.clips.clone(),a,start,&steps));
       self.status=format!("Session launch recorded into Arrangement at step {start}");
