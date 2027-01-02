@@ -1,6 +1,7 @@
 use super::*;
 pub(super) struct Studio {
     pub(super) session_slots: [[Option<usize>;8];8],
+    pub(super) session_quant: f64,
     pub(super) session_open: bool,
     pub(super) session_recording: bool,
     pub(super) transport_playing: bool,
@@ -195,6 +196,7 @@ impl Studio {
             automation:vec![],
             automation_open:false,
             session_slots:[[None;8];8],
+            session_quant: 4.0,
             session_open:false,
             session_recording:false,
             transport_playing:false,
