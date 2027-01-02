@@ -1,12 +1,12 @@
-# FL Rust Studio 0.13.0
+# FL Rust Studio 0.14.0
 
 A native Rust digital audio workstation in active development. The workspace contains the FL Rust Studio desktop application and a reusable audio engine. Licensed under MIT.
 
 ## Editing, arrangement and workspace workflow
 
-- **Piano Roll:** click-drag on an empty key lane to draw notes with a live length preview; drag existing notes to move or resize them, snap to configurable 1/16–bar grids, zoom using Ctrl+mouse wheel, pan horizontally with Shift+wheel, and use visible Copy/Paste controls alongside Ctrl+C/X/V.
-- **Arrangement clips:** clips have independent visible lengths and source offsets, so left/right edge drags trim or extend one instance without changing the source pattern. Extended clips repeat the source pattern; cropped clips retain their source offset when moved or copied.
-- **Right Inspector:** contextual selected-clip start/length/crop controls, pattern length presets (16/32/64), and selected-channel gain, pan, enable and mute controls.
+- **Piano Roll:** draw notes by clicking or dragging, move notes directly with the Draw or Select tools, drag the right edge to resize, marquee-select groups, and edit pitch/start/length/velocity in the Inspector. Copy, Cut, Paste and Duplicate work with relative timing; Ctrl+C/X/V/D and Ctrl+wheel are supported. Zoom stays anchored to the mouse pointer, and Shift+wheel pans horizontally.
+- **Arrangement clips:** clips have independent visible lengths and source offsets, so the highlighted left/right grips can be dragged to crop, trim, extend or resize one instance without changing the source pattern. Extended clips repeat the source pattern; cropped clips retain their source offset when moved or copied. Ctrl+wheel and the toolbar controls zoom the timeline.
+- **Right Inspector:** a persistent project overview plus selected-note editing, selected-clip start/length/source controls, reset-crop and bar moves, pattern length presets (16/32/64), and selected-channel gain, pan, enable and mute controls.
 
 - **Clip Launcher:** sync Arrangement clips into the 8×8 Launcher, merge Launcher scenes back into Arrangement at four-bar boundaries, and optionally record live Session launches into the Arrangement.
 - **Audio Warp:** add up to 16 source/target transient markers to a selected audio region and perform pitch-preserving segment time-warping on a worker thread. Existing global stretch and pitch controls remain available.
