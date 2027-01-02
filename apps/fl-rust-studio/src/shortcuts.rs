@@ -106,7 +106,7 @@ impl Studio {
                 }
             }
             if !piano_active && self.workspace_tab == 0 {
-                if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::D)) { self.duplicate_selected_clip(); }
+                if ctx.input(|i| i.modifiers.command && (i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::B))) { self.duplicate_selected_clip(); }
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C)) { self.copy_selected_clip(); }
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V)) { self.paste_playlist_clip(); }
                 if ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) { self.delete_selected_clip(); }
