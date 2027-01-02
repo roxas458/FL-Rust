@@ -2,7 +2,7 @@ use super::*;
 impl Studio {
     pub(super) fn transport(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for song in [false, true] {
                     if ui
                         .selectable_label(self.song == song, if song { "SONG" } else { "PAT" })
