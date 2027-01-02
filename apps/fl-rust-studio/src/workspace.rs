@@ -192,8 +192,8 @@ impl eframe::App for Studio {
                 }
             });
         egui::SidePanel::right("studio_inspector")
-            .default_width(248.0)
-            .min_width(205.0)
+            .default_width(286.0)
+            .min_width(248.0)
             .resizable(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -201,7 +201,57 @@ impl eframe::App for Studio {
                     ui.label(egui::RichText::new("●").color(egui::Color32::LIGHT_GREEN));
                 });
                 ui.separator();
-                ui.collapsing(tr(self.russian, "Selected clip", "Выбранный клип"), |ui| {
+                let total_notes = self.notes.iter().map(Vec::len).sum::<usize>();
+                let active_channels = self.active.iter().filter(|&&active| active).count();
+                ui.group(|ui| {
+                    ui.label(egui::RichText::new(self.pattern_names.get(self.pattern_id).map(String::as_str).unwrap_or("Pattern")).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} steps", self.steps));
+                        ui.label(format!("{} notes", total_notes));
+                        ui.label(format!("{} channels", active_channels));
+                    });
+                    ui.small(format!("{:.1} BPM · {} patterns · {} clips", self.bpm, self.bank.len(), self.clips.len()));
+                    ui.horizontal(|ui| {
+                        if ui.button("Open Piano Roll").clicked() { self.open_piano_roll(); }
+                        if ui.button("New pattern").clicked() { self.create_pattern(); }
+                    });
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some((note_ch, note_index, mut note)) = self.note_selected
+                        .and_then(|(channel, index)| self.notes.get(channel).and_then(|notes| notes.get(index)).copied().map(|note| (channel, index, note)))
+                    {
+                        let mut changed = false;
+                        ui.group(|ui| {
+                            ui.label(egui::RichText::new("Selected note").strong());
+                            ui.label(format!("{} · channel {}", note_name(note.key), note_ch + 1));
+                            changed |= ui.add(egui::DragValue::new(&mut note.key).range(21..=108).prefix("Pitch ")).changed();
+                            changed |= ui.add(egui::DragValue::new(&mut note.step).range(0..=self.steps.saturating_sub(1)).prefix("Start ")).changed();
+                            let max_length = self.steps.saturating_sub(note.step).max(1);
+                            changed |= ui.add(egui::DragValue::new(&mut note.length).range(1..=max_length).prefix("Length ")).changed();
+                            changed |= ui.add(egui::Slider::new(&mut note.velocity, 0.0..=1.0).text("Velocity")).changed();
+                            ui.horizontal(|ui| {
+                                if ui.button("−1 step").clicked() {
+                                    note.step = note.step.saturating_sub(1);
+                                    changed = true;
+                                }
+                                if ui.button("+1 step").clicked() {
+                                    note.step = (note.step + 1).min(self.steps.saturating_sub(note.length));
+                                    changed = true;
+                                }
+                            });
+                        });
+                        if changed {
+                            note.length = note.length.min(self.steps.saturating_sub(note.step)).max(1);
+                            let mut notes = self.notes[note_ch].clone();
+                            if note_index < notes.len() {
+                                notes[note_index] = note;
+                                self.commit_notes(note_ch, notes);
+                            }
+                        }
+                        ui.separator();
+                    }
+                    egui::CollapsingHeader::new(tr(self.russian, "Selected clip", "Выбранный клип")).default_open(true).show(ui, |ui| {
                     if let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) {
                         let mut clip = self.clips[index];
                         let pattern_steps = self.bank[clip.pattern].steps;
@@ -243,7 +293,7 @@ impl eframe::App for Studio {
                     }
                 });
                 ui.separator();
-                ui.collapsing(tr(self.russian, "Pattern", "Паттерн"), |ui| {
+                egui::CollapsingHeader::new(tr(self.russian, "Pattern", "Паттерн")).default_open(true).show(ui, |ui| {
                     ui.label(self.pattern_names[self.pattern_id].as_str());
                     ui.horizontal_wrapped(|ui| {
                         for steps in [16, 32, 64] {
@@ -260,7 +310,7 @@ impl eframe::App for Studio {
                     if ui.button(tr(self.russian, "Open Piano Roll", "Открыть Piano Roll")).clicked() { self.open_piano_roll(); }
                 });
                 ui.separator();
-                ui.collapsing(tr(self.russian, "Selected channel", "Выбранный канал"), |ui| {
+                egui::CollapsingHeader::new(tr(self.russian, "Selected channel", "Выбранный канал")).default_open(true).show(ui, |ui| {
                     let ch = self.selected.min(31);
                     ui.label(self.names[ch].as_str());
                     let mut active = self.active[ch];
@@ -285,7 +335,7 @@ impl eframe::App for Studio {
                     });
                 });
                 ui.separator();
-                ui.collapsing(tr(self.russian, "Workspace", "Рабочая область"), |ui| {
+                egui::CollapsingHeader::new(tr(self.russian, "Workspace", "Рабочая область")).default_open(false).show(ui, |ui| {
                     if ui.button("Channel Rack").clicked() { self.rack_open = true; }
                     if ui.button("Browser").clicked() { self.browser = !self.browser; }
                     if ui.button("Automation").clicked() { self.automation_open = true; }
@@ -293,6 +343,7 @@ impl eframe::App for Studio {
                 });
                 ui.separator();
                 ui.small(format!("{} patterns · {} clips · {} audio regions", self.bank.len(), self.clips.len(), self.media.items.len()));
+                });
             });
         if self.rack_open && self.rack_docked {
             egui::TopBottomPanel::bottom("docked_channel_rack")
