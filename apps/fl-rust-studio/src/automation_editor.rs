@@ -1,5 +1,5 @@
 use super::*;
-use fl_rust_audio::automation::{Lane,Point,Target};
+use fl_rust_audio::automation::{CurveMode,Lane,Point,Target};
 impl Studio {
  pub(super) fn automation_window(&mut self,ctx:&egui::Context){
   if !self.automation_open{return;}
@@ -15,7 +15,7 @@ impl Studio {
     ui.horizontal_wrapped(|ui|{for (name,target) in targets{
      if ui.add_enabled(!lanes.iter().any(|l|l.bus==bus&&l.target==target),egui::Button::new(name)).clicked(){
       let value=match target{Target::Gain=>self.mixer[bus].gain,Target::Pan=>self.mixer[bus].pan,Target::FxWet(s)=>self.effects[bus][s].wet,Target::FxAmount(s)=>self.effects[bus][s].amount,_=>0.0};
-      lanes.push(Lane{bus,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}]});changed=true;
+      lanes.push(Lane{bus,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}],curve:CurveMode::Linear});changed=true;
      }
     }
     });
@@ -25,7 +25,7 @@ impl Studio {
     ui.label(format!("Synth channel {}",ch+1));
     ui.horizontal_wrapped(|ui|{
      for (name,target,value) in [("Cutoff",Target::SynthCutoff,s.cutoff),("Resonance",Target::SynthResonance,s.resonance),("Osc mix",Target::SynthMix,s.mix),("Noise",Target::SynthNoise,s.noise)]{
-      if ui.add_enabled(!lanes.iter().any(|l|l.bus==ch&&l.target==target),egui::Button::new(name)).clicked(){lanes.push(Lane{bus:ch,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}]});changed=true;}
+      if ui.add_enabled(!lanes.iter().any(|l|l.bus==ch&&l.target==target),egui::Button::new(name)).clicked(){lanes.push(Lane{bus:ch,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}],curve:CurveMode::Linear});changed=true;}
      }
     });
    }
