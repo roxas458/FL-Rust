@@ -3,15 +3,54 @@ use eframe::egui;
 pub(crate) fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.visuals = egui::Visuals::dark();
-    style.visuals.panel_fill = egui::Color32::from_rgb(30, 36, 39);
-    style.visuals.window_fill = egui::Color32::from_rgb(43, 50, 53);
-    style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(48, 56, 59);
-    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(67, 78, 81);
-    style.visuals.selection.bg_fill = egui::Color32::from_rgb(174, 110, 49);
-    style.visuals.extreme_bg_color = egui::Color32::from_rgb(15, 22, 24);
-    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(174, 110, 49);
-    style.spacing.item_spacing = egui::vec2(3.0, 3.0);
-    style.spacing.button_padding = egui::vec2(5.0, 2.0);
+
+    let color = |r, g, b| egui::Color32::from_rgb(r, g, b);
+    let background = color(15, 18, 24);
+    let panel = color(22, 27, 35);
+    let elevated = color(29, 36, 47);
+    let inactive = color(39, 48, 62);
+    let hovered = color(52, 65, 82);
+    let active = color(64, 86, 108);
+    let accent = color(235, 146, 70);
+    let text = color(224, 230, 238);
+    let muted = color(142, 154, 171);
+    let border = color(57, 68, 84);
+
+    style.visuals.panel_fill = panel;
+    style.visuals.window_fill = elevated;
+    style.visuals.extreme_bg_color = background;
+    style.visuals.faint_bg_color = color(26, 32, 42);
+    style.visuals.code_bg_color = background;
+    style.visuals.hyperlink_color = color(116, 190, 220);
+    style.visuals.warn_fg_color = accent;
+    style.visuals.error_fg_color = color(235, 100, 105);
+    style.visuals.window_stroke = egui::Stroke::new(1.0, border);
+    style.visuals.selection.bg_fill = color(91, 67, 48);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, accent);
+
+    style.visuals.widgets.noninteractive.bg_fill = panel;
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
+    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, text);
+    style.visuals.widgets.inactive.bg_fill = inactive;
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, border);
+    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text);
+    style.visuals.widgets.hovered.bg_fill = hovered;
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, color(101, 128, 155));
+    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text);
+    style.visuals.widgets.active.bg_fill = active;
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent);
+    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, text);
+    style.visuals.widgets.open.bg_fill = elevated;
+    style.visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, border);
+    style.visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0, text);
+    style.visuals.striped = true;
+
+    style.spacing.item_spacing = egui::vec2(7.0, 6.0);
+    style.spacing.button_padding = egui::vec2(9.0, 5.0);
+    style.spacing.interact_size = egui::vec2(26.0, 25.0);
+    style.spacing.indent = 16.0;
+    style.animation_time = 0.12;
+    let _ = muted;
     ctx.set_style(style);
 }
 
@@ -21,20 +60,24 @@ pub(crate) fn toolbar_icon(
     active: bool,
     tip: &str,
 ) -> egui::Response {
-    let (r, response) = ui.allocate_exact_size(egui::vec2(29.0, 29.0), egui::Sense::click());
+    let (r, response) = ui.allocate_exact_size(egui::vec2(32.0, 30.0), egui::Sense::click());
     let p = ui.painter();
-    let color = egui::Color32::from_gray(220);
-    let s = egui::Stroke::new(1.5_f32, color);
-    p.rect_filled(
+    let color = egui::Color32::from_rgb(226, 232, 240);
+    let accent = egui::Color32::from_rgb(235, 146, 70);
+    let s = egui::Stroke::new(1.7_f32, color);
+    let fill = if active {
+        egui::Color32::from_rgb(91, 67, 48)
+    } else if response.hovered() {
+        egui::Color32::from_rgb(52, 65, 82)
+    } else {
+        egui::Color32::from_rgb(34, 42, 55)
+    };
+    p.rect_filled(r, 5.0, fill);
+    p.rect_stroke(
         r,
-        3.0,
-        if active {
-            egui::Color32::from_rgb(174, 110, 49)
-        } else if response.hovered() {
-            egui::Color32::from_gray(75)
-        } else {
-            egui::Color32::from_gray(48)
-        },
+        5.0,
+        egui::Stroke::new(1.0, if active { accent } else { egui::Color32::from_rgb(57, 68, 84) }),
+        egui::StrokeKind::Inside,
     );
     let q = |x: f32, y: f32| r.min + egui::vec2(x, y);
     match kind {
