@@ -1,6 +1,12 @@
-# FL Rust Studio 0.10.0
+# FL Rust Studio 0.11.0
 
 A native Rust digital audio workstation in active development. The workspace contains the FL Rust Studio desktop application and a reusable audio engine. Licensed under MIT.
+
+## Editing workflow
+
+- **Playlist clips:** select clips, duplicate/copy/paste/delete them, change snap between step, eighth-note, beat, half-bar and bar, and double-click a pattern clip to open that exact pattern in Piano Roll.
+- **Piano Roll:** copy and cut note groups with relative timing, paste at the clicked grid step, duplicate selected notes, fit notes to the selected scale, transpose by octave, invert pitch contours and strum chords.
+- **Pattern bank:** create, duplicate, rename and delete patterns while keeping Playlist and Session Launcher references aligned.
 
 ## Composition workflow
 

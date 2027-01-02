@@ -1,6 +1,6 @@
 # FL-Rust changelog
 
-## Arrangement and MIDI editing upgrade
+## 0.11.0 — Arrangement and MIDI editing upgrade
 
 - Add Playlist clip selection with Duplicate, Copy, Paste and Delete controls plus matching keyboard shortcuts.
 - Expand Playlist snap choices to step, eighth-note, beat, half-bar and bar.
