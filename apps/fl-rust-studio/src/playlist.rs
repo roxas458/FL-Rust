@@ -1,10 +1,33 @@
 use super::*;
+
+fn playlist_clip_edge_hit(
+    clips: &[Clip],
+    pattern_lengths: &[usize],
+    pointer_x: f32,
+    ruler_left: f32,
+    step_width: f32,
+    track: usize,
+) -> Option<(usize, i8)> {
+    clips.iter().enumerate().rev().find_map(|(index, clip)| {
+        if clip.track != track { return None; }
+        let steps = *pattern_lengths.get(clip.pattern)?;
+        let left = ruler_left + clip.start as f32 * step_width;
+        let right = left + clip.effective_length(steps) as f32 * step_width;
+        if (pointer_x - right).abs() <= 8.0 { Some((index, 1)) }
+        else if (pointer_x - left).abs() <= 8.0 { Some((index, -1)) }
+        else { None }
+    })
+}
 impl Studio {
     pub(super) fn playlist_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new("Playlist — Arrangement").strong());
+        if let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) {
+            let clip = self.clips[index];
+            ui.label(format!("Selected: {} · start {} · length {} · source {}", self.pattern_names[clip.pattern], clip.start + 1, self.selected_clip_length(clip), clip.offset + 1));
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.label("Draw / Move")
-                .on_hover_text("Click to select/place; double-click a pattern clip to open Piano Roll; right-click to remove; drag to move.");
+            ui.label("Draw / Move / Trim")
+                .on_hover_text("Drag a clip body to move it. Drag the right edge to extend/shorten; drag the left edge to crop/extend the source. Double-click opens Piano Roll.");
             if ui.small_button("Duplicate clip").clicked() { self.duplicate_selected_clip(); }
             if ui.small_button("Copy").clicked() { self.copy_selected_clip(); }
             if ui.small_button("Paste").clicked() { self.paste_playlist_clip(); }
@@ -25,6 +48,7 @@ impl Studio {
             }
         });
         self.audio_controls(ui);
+        let pattern_lengths: Vec<usize> = self.bank.iter().map(|pattern| pattern.steps).collect();
         // Separate timeline rows avoid intercepting pattern/audio clip gestures.
         if !self.automation.is_empty(){
             let mut lanes=self.automation.clone();
@@ -149,11 +173,8 @@ impl Studio {
                 );
             }
             for (clip_index, c) in self.clips.iter().enumerate() {
-                let len = if c.pattern == self.pattern_id {
-                    self.steps
-                } else {
-                    self.bank[c.pattern].steps
-                };
+                let pattern_steps = self.bank[c.pattern].steps;
+                let len = c.effective_length(pattern_steps);
                 let rect = egui::Rect::from_min_size(
                     egui::pos2(
                         r.left() + 80.0 + c.start as f32 * w,
@@ -173,6 +194,10 @@ impl Studio {
                     2.0,
                     egui::Color32::from_rgb(89, 126, 113),
                 );
+                if self.playlist_selected_clip == Some(clip_index) {
+                    p.rect_filled(egui::Rect::from_min_size(rect.left_top(), egui::vec2(5.0, rect.height())), 1.0, egui::Color32::from_rgb(235, 190, 90));
+                    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.right() - 5.0, rect.top()), egui::vec2(5.0, rect.height())), 1.0, egui::Color32::from_rgb(235, 190, 90));
+                }
                 p.text(
                     rect.left_top() + egui::vec2(4.0, 8.0),
                     egui::Align2::LEFT_CENTER,
@@ -182,22 +207,23 @@ impl Studio {
                 );
                 for ch in 0..32 {
                     let live = c.pattern == self.pattern_id;
-                    let notes = self.notes[ch].iter().filter(|_| live).chain(
-                        self.bank[c.pattern].notes[ch]
-                            .iter()
-                            .flatten()
-                            .filter(|_| !live),
+                    let notes = self.notes[ch].iter().filter(|_| live).copied().chain(
+                        self.bank[c.pattern].notes[ch].iter().flatten().copied().filter(|_| !live),
                     );
-                    for n in notes {
-                        let x = rect.left() + n.step as f32 * w;
-                        let y = rect.bottom() - 4.0 - (n.key % 24) as f32 * 0.7;
-                        p.line_segment(
-                            [
-                                egui::pos2(x, y),
-                                egui::pos2((x + n.length as f32 * w).min(rect.right()), y),
-                            ],
-                            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GREEN),
-                        );
+                    for note in notes {
+                        let mut relative = (note.step + pattern_steps - c.offset) % pattern_steps;
+                        while relative < len {
+                            let visible_length = note.length.min(pattern_steps - note.step).min(len - relative);
+                            if visible_length > 0 {
+                                let x = rect.left() + relative as f32 * w;
+                                let y = rect.bottom() - 4.0 - (note.key % 24) as f32 * 0.7;
+                                p.line_segment(
+                                    [egui::pos2(x, y), egui::pos2((x + visible_length as f32 * w).min(rect.right()), y)],
+                                    egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GREEN),
+                                );
+                            }
+                            relative = relative.saturating_add(pattern_steps);
+                        }
                     }
                 }
             }
@@ -293,34 +319,29 @@ impl Studio {
                 };
                 let (step, track) = locate(pos);
                 let hit = |step: usize, track: usize| {
-                    self.clips.iter().rposition(|c| {
-                        c.track == track
-                            && step >= c.start
-                            && step
-                                < c.start
-                                    + if c.pattern == self.pattern_id {
-                                        self.steps
-                                    } else {
-                                        self.bank[c.pattern].steps
-                                    }
-                    })
+                    self.clips.iter().rposition(|c| c.track == track
+                        && step >= c.start
+                        && step < c.start + c.effective_length(self.bank[c.pattern].steps))
                 };
+                let edge = |pointer: egui::Pos2, track: usize| playlist_clip_edge_hit(
+                    &self.clips, &pattern_lengths, pointer.x, r.left() + 80.0, w, track
+                );
                 let mut clips = self.clips.clone();
                 if pos.x >= r.left() + 80.0 && response.secondary_clicked() {
-                    if let Some(i) = hit(step, track) {
+                    if let Some(i) = hit(step, track).or_else(|| edge(pos, track).map(|(i, _)| i)) {
                         clips.remove(i);
                         self.commit_clips(clips.clone());
                         self.playlist_selected_clip = if self.clips.is_empty() { None } else { Some(i.min(self.clips.len() - 1)) };
                     }
                 } else if pos.x >= r.left() + 80.0 && response.double_clicked() {
-                    if let Some(i) = hit(step, track) {
+                    if let Some(i) = hit(step, track).or_else(|| edge(pos, track).map(|(i, _)| i)) {
                         self.playlist_selected_clip = Some(i);
                         let pattern_id = clips[i].pattern;
                         self.choose_pattern(pattern_id);
                         self.open_piano_roll();
                     }
                 } else if pos.x >= r.left() + 80.0 && response.clicked() {
-                    if let Some(i) = hit(step, track) {
+                    if let Some(i) = hit(step, track).or_else(|| edge(pos, track).map(|(i, _)| i)) {
                         self.playlist_selected_clip = Some(i);
                         self.choose_pattern(clips[i].pattern);
                     } else if clips.len() < 128 {
@@ -328,6 +349,8 @@ impl Studio {
                             pattern: self.pattern_id,
                             start: step / self.playlist_snap * self.playlist_snap,
                             track,
+                            length: 0,
+                            offset: 0,
                         });
                         self.commit_clips(clips.clone());
                         self.playlist_selected_clip = self.clips.len().checked_sub(1);
@@ -335,29 +358,34 @@ impl Studio {
                 } else if response.drag_started() {
                     let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
                     let (s, t) = locate(origin);
-                    if let Some(i) = hit(s, t) {
+                    if let Some(i) = hit(s, t).or_else(|| edge(origin, t).map(|(i, _)| i)) {
                         self.playlist_selected_clip = Some(i);
-                        self.clip_drag = Some((i, clips[i], origin));
+                        let mode = edge(origin, t).filter(|(index, _)| *index == i).map_or(0, |(_, mode)| mode);
+                        self.clip_drag = Some((i, clips[i], origin, mode));
                     }
                 }
                 if response.dragged() {
-                    if let Some((i, c, origin)) = self.clip_drag {
+                    if let Some((i, c, origin, mode)) = self.clip_drag {
                         if i < clips.len() {
-                            let snap = self.playlist_snap as i32;
-                            let dx = ((pos - origin).x / w / snap as f32).round() as i32 * snap;
-                            let dy = ((pos - origin).y / h).round() as i32;
-                            clips[i].start =
-                                (c.start as i32 + dx).clamp(0, 4095 - (4095 % snap)) as usize;
-                            clips[i].track = (c.track as i32 + dy).clamp(0, 127) as usize;
-                            if clips != self.clips {
-                                self.commit_clips(clips);
+                            let snap = self.playlist_snap.max(1) as i32;
+                            let dx = ((pos.x - origin.x) / w / snap as f32).round() as i32 * snap;
+                            if mode == 1 {
+                                clips[i] = patterns::resize_clip_right(c, dx, self.bank[c.pattern].steps);
+                            } else if mode == -1 {
+                                clips[i] = patterns::trim_clip_left(c, dx, self.bank[c.pattern].steps);
+                            } else {
+                                let max_start = 4096usize.saturating_sub(c.effective_length(self.bank[c.pattern].steps)).min(4095);
+                                clips[i].start = (c.start as i32 + dx).clamp(0, max_start as i32) as usize;
+                                let dy = ((pos.y - origin.y) / h).round() as i32;
+                                clips[i].track = (c.track as i32 + dy).clamp(0, 127) as usize;
                             }
+                            if clips != self.clips { self.commit_clips(clips); }
                         }
                     }
                 }
             }
             if response.drag_stopped() {
-                if let Some((i, c, _)) = self.clip_drag.take() {
+                if let Some((i, c, _, _)) = self.clip_drag.take() {
                     if self.clips.get(i).is_some_and(|x| *x != c) {
                         let mut old = self.clips.clone();
                         old[i] = c;

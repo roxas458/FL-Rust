@@ -13,14 +13,14 @@ fn launcher_from_arrangement(clips:&[Clip],pattern_count:usize)->[[Option<usize>
 fn clips_from_launcher(slots:&[[Option<usize>;8];8],pattern_count:usize)->Vec<Clip>{
  let mut clips=Vec::new();
  for (scene,row) in slots.iter().enumerate(){for (track,pattern) in row.iter().enumerate(){
-  if let Some(pattern)=(*pattern).filter(|p|*p<pattern_count){clips.push(Clip{pattern,start:scene*64,track});}
+  if let Some(pattern)=(*pattern).filter(|p|*p<pattern_count){clips.push(Clip{pattern,start:scene*64,track,length:0,offset:0});}
  }}
  clips
 }
 fn record_launcher_actions(mut clips:Vec<Clip>,actions:[Option<fl_rust_audio::session::Launch>;8],start:usize,pattern_steps:&[usize])->Vec<Clip>{
  for (track,action) in actions.into_iter().enumerate(){let Some(action)=action else{continue;};
-  clips.retain(|clip|{let length=pattern_steps.get(clip.pattern).copied().unwrap_or(0);!(clip.track==track&&clip.start<=start&&start<clip.start.saturating_add(length))});
-  if let fl_rust_audio::session::Launch::Pattern(pattern)=action{if pattern<pattern_steps.len()&&clips.len()<128{clips.push(Clip{pattern,start,track});}}
+  clips.retain(|clip|{let length=pattern_steps.get(clip.pattern).copied().map_or(0, |steps| clip.effective_length(steps));!(clip.track==track&&clip.start<=start&&start<clip.start.saturating_add(length))});
+  if let fl_rust_audio::session::Launch::Pattern(pattern)=action{if pattern<pattern_steps.len()&&clips.len()<128{clips.push(Clip{pattern,start,track,length:0,offset:0});}}
  }
  clips
 }
@@ -492,14 +492,14 @@ impl Studio{
 mod launcher_sync_tests{
  use super::*;
  #[test]fn arrangement_to_launcher_uses_earliest_clip_per_four_bar_scene(){
-  let clips=[Clip{pattern:2,start:80,track:1},Clip{pattern:1,start:72,track:1},Clip{pattern:3,start:64,track:0},Clip{pattern:0,start:600,track:0}];
+  let clips=[Clip{pattern:2,start:80,track:1,length:0,offset:0},Clip{pattern:1,start:72,track:1,length:0,offset:0},Clip{pattern:3,start:64,track:0,length:0,offset:0},Clip{pattern:0,start:600,track:0,length:0,offset:0}];
   let slots=launcher_from_arrangement(&clips,4);assert_eq!(slots[1][1],Some(1));assert_eq!(slots[1][0],Some(3));assert_eq!(slots[0][0],None);
  }
- #[test]fn launcher_to_arrangement_uses_fixed_scene_origin(){let mut slots=[[None;8];8];slots[2][3]=Some(5);assert_eq!(clips_from_launcher(&slots,6),vec![Clip{pattern:5,start:128,track:3}]);}
+ #[test]fn launcher_to_arrangement_uses_fixed_scene_origin(){let mut slots=[[None;8];8];slots[2][3]=Some(5);assert_eq!(clips_from_launcher(&slots,6),vec![Clip{pattern:5,start:128,track:3,length:0,offset:0}]);}
  #[test]fn recorded_launch_replaces_only_the_overlapping_track_clip(){
   use fl_rust_audio::session::Launch;
-  let clips=vec![Clip{pattern:0,start:0,track:0},Clip{pattern:1,start:0,track:1}];
+  let clips=vec![Clip{pattern:0,start:0,track:0,length:0,offset:0},Clip{pattern:1,start:0,track:1,length:0,offset:0}];
   let next=record_launcher_actions(clips,[Some(Launch::Pattern(2)),None,None,None,None,None,None,None],16,&[64,32,64]);
-  assert_eq!(next.len(),2);assert!(next.contains(&Clip{pattern:2,start:16,track:0}));assert!(next.contains(&Clip{pattern:1,start:0,track:1}));
+  assert_eq!(next.len(),2);assert!(next.contains(&Clip{pattern:2,start:16,track:0,length:0,offset:0}));assert!(next.contains(&Clip{pattern:1,start:0,track:1,length:0,offset:0}));
  }
 }

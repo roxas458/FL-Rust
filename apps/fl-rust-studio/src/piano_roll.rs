@@ -271,21 +271,38 @@ impl Studio {
             }
         }
         ui.horizontal(|ui| {
-            for (i, name) in ["Draw", "Paint", "Select", "Delete"]
-                .into_iter()
-                .enumerate()
-            {
+            for (i, name) in ["Draw", "Paint", "Select", "Delete"].into_iter().enumerate() {
                 ui.selectable_value(&mut self.piano_tool, i, name);
             }
-            ui.add(egui::Slider::new(&mut self.piano_zoom, 0.5..=2.0).text("Zoom"));
+            egui::ComboBox::from_id_salt("piano_snap_grid")
+                .selected_text(format!("Snap: {} step", self.piano_snap))
+                .show_ui(ui, |ui| {
+                    for (steps, label) in [(1, "1/16"), (2, "1/8"), (4, "1/4"), (8, "1/2"), (16, "Bar")] {
+                        ui.selectable_value(&mut self.piano_snap, steps, label);
+                    }
+                });
+            if ui.button("Copy").clicked() {
+                let indices = if self.multi_channel == ch && !self.multi.is_empty() { self.multi.clone() }
+                    else { self.note_selected.filter(|(channel, _)| *channel == ch).map(|(_, index)| vec![index]).unwrap_or_default() };
+                self.clipboard = copy_note_selection(&self.notes[ch], &indices);
+                self.status = if self.clipboard.is_empty() { "Select notes before copying".into() } else { format!("Copied {} notes", self.clipboard.len()) };
+            }
+            if ui.add_enabled(!self.clipboard.is_empty(), egui::Button::new("Paste")).clicked() {
+                let (notes, added, next) = paste_note_clipboard(&self.notes[ch], &self.clipboard, self.piano_cursor_step, self.steps);
+                if !added.is_empty() {
+                    self.commit_notes(ch, notes);
+                    self.multi = added; self.multi_channel = ch; self.piano_cursor_step = next;
+                }
+            }
+            ui.add(egui::Slider::new(&mut self.piano_zoom, 0.5..=3.0).text("Zoom"));
         });
         ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut self.note_length, 1..=16).text("Length (steps)"));
+            ui.add(egui::Slider::new(&mut self.note_length, 1..=self.steps).text("Length (steps)"));
             ui.add(egui::Slider::new(&mut self.note_velocity, 0.0..=1.0).text("Velocity"));
         });
         self.piano_cursor_step = self.piano_cursor_step.min(self.steps.saturating_sub(1));
         ui.label(format!("Paste position: step {} · click the grid to change", self.piano_cursor_step + 1));
-        let cell = egui::vec2(24.0 * self.piano_zoom, 20.0);
+        let cell = egui::vec2(24.0 * self.piano_zoom, 20.0 * self.piano_zoom);
         let visible_steps = ((ui.available_width() - 64.0) / cell.x).floor().max(1.0) as usize;
         let max_offset = self.steps.saturating_sub(visible_steps);
         self.piano_offset = self.piano_offset.min(max_offset);
@@ -408,20 +425,22 @@ impl Studio {
                         r.left() + 64.0 - offset + n.step as f32 * cell.x,
                         r.top() + (108 - n.key) as f32 * cell.y,
                     );
+                    let note_rect = egui::Rect::from_min_size(
+                        pos,
+                        egui::vec2(n.length.min(self.steps - n.step) as f32 * cell.x - 1.0, cell.y - 2.0),
+                    );
                     grid_p.rect_filled(
-                        egui::Rect::from_min_size(
-                            pos,
-                            egui::vec2(
-                                n.length.min(self.steps - n.step) as f32 * cell.x - 1.0,
-                                cell.y - 2.0,
-                            ),
-                        ),
+                        note_rect,
                         2.0,
                         if self.multi.contains(&index) {
                             egui::Color32::GOLD
                         } else {
                             egui::Color32::from_rgb(50, (90.0 + 130.0 * n.velocity) as u8, 130)
                         },
+                    );
+                    grid_p.line_segment(
+                        [egui::pos2(note_rect.right() - 3.0, note_rect.top() + 3.0), egui::pos2(note_rect.right() - 3.0, note_rect.bottom() - 3.0)],
+                        egui::Stroke::new(1.0, egui::Color32::from_white_alpha(120)),
                     );
                 }
                 let current = self.meter.step.load(Ordering::Relaxed);
@@ -438,8 +457,10 @@ impl Studio {
                         self.send(Command::Audition(ch, key, self.note_velocity));
                     }
                     if pos.x >= r.left() + 64.0 && r.contains(pos) {
-                        let step = ((pos.x - r.left() - 64.0 + offset) / cell.x) as usize;
-                        self.piano_cursor_step = step.min(self.steps.saturating_sub(1));
+                        let step = ((pos.x - r.left() - 64.0 + offset) / cell.x).floor().max(0.0) as usize;
+                        let snap = self.piano_snap.max(1);
+                        let snapped_step = (step / snap * snap).min(self.steps.saturating_sub(1));
+                        self.piano_cursor_step = snapped_step;
                         let key = 108 - ((pos.y - r.top()) / cell.y).floor().clamp(0.0, 87.0) as u8;
                         let hit = self.notes[ch].iter().rposition(|n| {
                             n.key == key && step >= n.step && step < n.step + n.length
@@ -472,8 +493,8 @@ impl Studio {
                                 let mut notes = self.notes[ch].clone();
                                 notes.push(PianoNote {
                                     key,
-                                    step,
-                                    length: self.note_length.min(self.steps - step),
+                                    step: snapped_step,
+                                    length: self.note_length.min(self.steps - snapped_step),
                                     velocity: self.note_velocity,
                                 });
                                 self.commit_notes(ch, notes);
@@ -516,29 +537,35 @@ impl Studio {
                             let start_key = 108
                                 - ((origin.y - r.top()) / cell.y).floor().clamp(0.0, 87.0) as u8;
                             if let Some(i) = self.notes[ch].iter().rposition(|n| {
-                                n.key == start_key
-                                    && start_step >= n.step
-                                    && start_step < n.step + n.length
+                                n.key == start_key && start_step >= n.step && start_step < n.step + n.length
                             }) {
                                 let n = self.notes[ch][i];
-                                let edge =
-                                    r.left() + 64.0 - offset + (n.step + n.length) as f32 * cell.x;
-                                if self.multi_channel == ch
-                                    && self.multi.len() > 1
-                                    && self.multi.contains(&i)
-                                {
-                                    self.group_drag =
-                                        Some((ch, self.notes[ch].clone(), self.multi.clone()));
+                                let edge = r.left() + 64.0 - offset + (n.step + n.length) as f32 * cell.x;
+                                if self.multi_channel == ch && self.multi.len() > 1 && self.multi.contains(&i) {
+                                    self.group_drag = Some((ch, self.notes[ch].clone(), self.multi.clone()));
                                 } else {
-                                    self.note_drag = Some((ch, i, n, edge - origin.x < 6.0));
+                                    self.note_drag = Some((ch, i, n, edge - origin.x < 8.0));
                                     self.note_selected = Some((ch, i));
                                 }
+                            } else if self.piano_tool == 0 && start_step < self.steps && self.notes[ch].len() < 128 {
+                                let snap = self.piano_snap.max(1);
+                                let step = (start_step / snap * snap).min(self.steps.saturating_sub(1));
+                                let note = PianoNote { key: start_key, step, length: self.note_length.min(self.steps - step), velocity: self.note_velocity };
+                                let mut notes = self.notes[ch].clone();
+                                notes.push(note);
+                                self.commit_notes(ch, notes);
+                                let index = self.notes[ch].len().saturating_sub(1);
+                                self.note_selected = Some((ch, index));
+                                self.multi = vec![index];
+                                self.multi_channel = ch;
+                                self.note_drag = Some((ch, index, note, true));
                             }
                         }
                         if response.dragged() {
                             if let Some((c, original, indices)) = self.group_drag.clone() {
                                 if c == ch {
-                                    let dx = (response.drag_delta().x / cell.x).round() as i32;
+                                    let snap = self.piano_snap.max(1) as f32;
+                                    let dx = ((response.drag_delta().x / cell.x / snap).round() as i32) * snap as i32;
                                     let dy = -(response.drag_delta().y / cell.y).round() as i32;
                                     let notes = move_group(&original, &indices, dx, dy, self.steps);
                                     self.commit_notes(ch, notes);
@@ -546,8 +573,9 @@ impl Studio {
                             }
                             if let Some((c, i, n, resize)) = self.note_drag {
                                 if c == ch && i < self.notes[ch].len() {
-                                    let dx = (response.drag_delta().x / cell.x).round() as i32;
-                                    let dy = (response.drag_delta().y / cell.y).round() as i32;
+                                    let snap = self.piano_snap.max(1) as f32;
+                                    let dx = ((response.drag_delta().x / cell.x / snap).round() as i32) * snap as i32;
+                                    let dy = -(response.drag_delta().y / cell.y).round() as i32;
                                     let mut notes = self.notes[ch].clone();
                                     let mut next = n;
                                     if resize {
@@ -568,6 +596,13 @@ impl Studio {
                             }
                         }
                     }
+                }
+                let (scroll, modifiers) = ui.input(|i| (i.raw_scroll_delta, i.modifiers));
+                if response.hovered() && (modifiers.ctrl || modifiers.command) && scroll.y.abs() > 0.0 {
+                    self.piano_zoom = (self.piano_zoom * (1.0 + scroll.y * 0.002)).clamp(0.5, 3.0);
+                } else if response.hovered() && modifiers.shift && scroll.y.abs() > 0.0 {
+                    let delta = (scroll.y / 36.0).round() as isize;
+                    self.piano_offset = self.piano_offset.saturating_sub_signed(delta).min(max_offset);
                 }
                 if response.drag_stopped() {
                     self.note_drag = None;
