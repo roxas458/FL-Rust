@@ -1,10 +1,15 @@
 name: FL Rust Studio native build
-run-name: FL Rust Studio 0.13.0 — final verification (${{ github.ref_name }})
+run-name: FL Rust Studio 0.14.0 — final verification (${{ github.ref_name }})
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/build.yml']
+    paths:
+      - '.github/workflows/build.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'apps/fl-rust-studio/**'
+      - 'crates/fl-rust-audio/**'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
