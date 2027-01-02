@@ -493,7 +493,7 @@ mod launcher_sync_tests{
  #[test]fn recorded_launch_replaces_only_the_overlapping_track_clip(){
   use fl_rust_audio::session::Launch;
   let clips=vec![Clip{pattern:0,start:0,track:0},Clip{pattern:1,start:0,track:1}];
-  let next=record_launcher_actions(clips,[Some(Launch::Pattern(2)),None,None,None,None,None,None,None],16,&[16,32,64]);
+  let next=record_launcher_actions(clips,[Some(Launch::Pattern(2)),None,None,None,None,None,None,None],16,&[64,32,64]);
   assert_eq!(next.len(),2);assert!(next.contains(&Clip{pattern:2,start:16,track:0}));assert!(next.contains(&Clip{pattern:1,start:0,track:1}));
  }
 }

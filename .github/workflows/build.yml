@@ -1,5 +1,5 @@
 name: FL Rust Studio native build
-run-name: FL Rust Studio 0.12.0 — Clip Launcher, Audio Warp and plugin automation (${{ github.ref_name }})
+run-name: FL Rust Studio 0.12.0 — verification pass 2 (${{ github.ref_name }})
 on:
   workflow_dispatch:
   push:
