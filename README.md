@@ -1,6 +1,12 @@
-# FL Rust Studio 0.11.0
+# FL Rust Studio 0.12.0
 
 A native Rust digital audio workstation in active development. The workspace contains the FL Rust Studio desktop application and a reusable audio engine. Licensed under MIT.
+
+## Session, warp and automation workflow
+
+- **Clip Launcher:** sync Arrangement clips into the 8×8 Launcher, merge Launcher scenes back into Arrangement at four-bar boundaries, and optionally record live Session launches into the Arrangement.
+- **Audio Warp:** add up to 16 source/target transient markers to a selected audio region and perform pitch-preserving segment time-warping on a worker thread. Existing global stretch and pitch controls remain available.
+- **CLAP automation (Windows):** create automation lanes directly from writable plugin parameters, edit their points in the Automation window and play the parameter curve during SONG playback. Plugin parameter lanes are stored in the project alongside mixer and synth automation.
 
 ## Editing workflow
 

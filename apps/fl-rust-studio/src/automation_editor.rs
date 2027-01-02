@@ -33,8 +33,14 @@ impl Studio {
    egui::ScrollArea::vertical().max_height(440.).show(ui,|ui|{
     for (i,l) in lanes.iter_mut().enumerate(){
      ui.push_id(i,|ui|{
-      ui.horizontal(|ui|{ui.label(format!("Bus {} / {:?}",l.bus+1,l.target));if ui.button("Remove lane").clicked(){remove=Some(i);}});
-      let range=match l.target{Target::Gain=>0.0..=2.0,Target::Pan=>-1.0..=1.0,Target::SynthCutoff=>20.0..=20000.0,Target::SynthResonance=>0.5..=10.0,_=>0.0..=1.0};
+      ui.horizontal(|ui|{
+       let label=match l.target{
+        Target::PluginParameter{destination,parameter_id,..}=>format!("Plugin {:?} / parameter {}",destination,parameter_id),
+        _=>format!("Bus {} / {:?}",l.bus+1,l.target),
+       };
+       ui.label(label);if ui.button("Remove lane").clicked(){remove=Some(i);}
+      });
+      let range=match l.target{Target::Gain=>0.0..=2.0,Target::Pan=>-1.0..=1.0,Target::SynthCutoff=>20.0..=20000.0,Target::SynthResonance=>0.5..=10.0,Target::PluginParameter{min,max,..}=>min..=max,_=>0.0..=1.0};
       let mut delete=None;
       for j in 0..l.points.len(){
        let lo=if j==0{0.}else{l.points[j-1].beat+0.001};

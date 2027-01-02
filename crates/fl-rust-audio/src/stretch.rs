@@ -66,6 +66,14 @@ pub fn transform(x:&[[f32;2]],rate:u32,duration:f64,semitones:f64)->Option<Vec<[
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn warp_markers_keep_total_length_and_reject_bad_order(){
+        let x:Vec<_>=(0..48000).map(|i|[(std::f32::consts::TAU*220.*i as f32/48000.).sin();2]).collect();
+        let y=warp(&x,48000,&[(0.25,0.30),(0.60,0.65)],0.0).unwrap();
+        assert_eq!(y.len(),x.len());
+        assert!(y.iter().flatten().all(|v|v.is_finite()));
+        assert!(warp(&x,48000,&[(0.60,0.65),(0.25,0.30)],0.0).is_none());
+        assert!(warp(&x,48000,&[(0.5,0.5),(0.5,0.8)],0.0).is_none());
+    }
     #[test]fn duration_and_identity(){
         let x:Vec<_>=(0..4800).map(|i|[(std::f32::consts::TAU*440.*i as f32/48000.).sin();2]).collect();
         assert_eq!(transform(&x,48000,1.,0.).unwrap(),x);
@@ -75,4 +83,30 @@ mod tests{
             assert!(y.iter().flatten().all(|v|v.is_finite()));
         }
     }
+}
+
+
+/// Warp a selection using normalized source/destination marker pairs. The
+/// first and last boundaries are implicit at (0, 0) and (1, 1). Each segment
+/// uses the pitch-preserving WSOLA engine and the final selection length is kept.
+pub fn warp(x:&[[f32;2]],rate:u32,markers:&[(f64,f64)],semitones:f64)->Option<Vec<[f32;2]>>{
+    if x.is_empty() || rate==0 || markers.len()>16 || !(-12.0..=12.0).contains(&semitones) { return None; }
+    if markers.iter().any(|(s,d)|!s.is_finite()||!d.is_finite()||*s<=0.0||*s>=1.0||*d<=0.0||*d>=1.0) { return None; }
+    if markers.windows(2).any(|p|p[0].0>=p[1].0||p[0].1>=p[1].1) { return None; }
+    let mut bounds=Vec::with_capacity(markers.len()+2);
+    bounds.push((0.0,0.0)); bounds.extend_from_slice(markers); bounds.push((1.0,1.0));
+    let mut out=Vec::with_capacity(x.len());
+    for pair in bounds.windows(2) {
+        let src_start=(pair[0].0*x.len() as f64).round() as usize;
+        let src_end=(pair[1].0*x.len() as f64).round() as usize;
+        let dst_start=(pair[0].1*x.len() as f64).round() as usize;
+        let dst_end=(pair[1].1*x.len() as f64).round() as usize;
+        if src_end<=src_start || dst_end<=dst_start || src_end>x.len() || dst_end>x.len() { return None; }
+        let source_len=src_end-src_start; let target_len=dst_end-dst_start;
+        if source_len<64 || target_len<64 { return None; }
+        let segment=transform(&x[src_start..src_end],rate,target_len as f64/source_len as f64,semitones)?;
+        if segment.len()!=target_len { return None; }
+        out.extend(segment);
+    }
+    (out.len()==x.len()).then_some(out)
 }

@@ -1,5 +1,12 @@
 # FL-Rust changelog
 
+## 0.12.0 — Clip Launcher, Audio Warp and plugin automation
+
+- Add bidirectional Arrangement/Session workflows: rebuild Launcher slots from Arrangement clips, merge Launcher scenes into Arrangement on four-bar boundaries and optionally record quantized Session launches directly into Arrangement.
+- Add up to 16 source/target transient markers for pitch-preserving multi-segment Audio Warp in the Audio Editor; process the warp off the UI thread and retain Undo/Redo.
+- Add serializable CLAP plugin-parameter automation targets, parameter-editor automation creation, Automation-window point editing and live parameter event scheduling during SONG playback on Windows.
+- Validate plugin automation destinations, parameter ranges, point ordering and marker maps; add regression tests for Launcher conversion, recorded launch replacement and Audio Warp marker validation.
+
 ## 0.11.0 — Arrangement and MIDI editing upgrade
 
 - Add Playlist clip selection with Duplicate, Copy, Paste and Delete controls plus matching keyboard shortcuts.

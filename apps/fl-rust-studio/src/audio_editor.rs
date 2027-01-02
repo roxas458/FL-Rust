@@ -13,6 +13,7 @@ pub(super) struct AudioEditor {
     spectrum: Vec<f32>,
     stretch_percent: f32,
     semitones: f32,
+    warp_markers: Vec<(f32,f32)>,
     pending: Option<(usize, usize, std::sync::mpsc::Receiver<Option<Vec<[f32;2]>>>)>,
 }
 impl AudioEditor {
@@ -66,6 +67,7 @@ impl Studio {
                         Ok(sample) => {
                             self.audio_editor.selection = [0, sample.frames.len()];
                             self.audio_editor.sample = Some(sample);
+                            self.audio_editor.warp_markers.clear();
                             self.audio_editor.undo.clear(); self.audio_editor.redo.clear();
                             self.audio_editor.refresh();
                         }
@@ -143,21 +145,56 @@ impl Studio {
             let e=&mut self.audio_editor;
             if e.stretch_percent==0. {e.stretch_percent=100.;}
             let mut transform=false;
+            let mut warp_now=false;
+            let mut add_marker=false;
+            let mut clear_markers=false;
             ui.horizontal_wrapped(|ui|{
                 ui.add(egui::DragValue::new(&mut e.stretch_percent).range(50.0..=200.0).suffix("% duration"));
                 ui.add(egui::DragValue::new(&mut e.semitones).range(-12.0..=12.0).suffix(" semitones"));
                 transform=ui.add_enabled(a<b,egui::Button::new("Apply stretch / pitch")).clicked();
             });
-            if transform {
+            ui.separator();
+            ui.label("Audio Warp — move source transients to new positions while preserving pitch");
+            ui.horizontal(|ui|{
+                add_marker=ui.add_enabled(a<b&&e.warp_markers.len()<16,egui::Button::new("Add warp marker")).clicked();
+                clear_markers=ui.add_enabled(!e.warp_markers.is_empty(),egui::Button::new("Reset markers")).clicked();
+                warp_now=ui.add_enabled(a<b&&!e.warp_markers.is_empty(),egui::Button::new("Apply marker warp")).clicked();
+                ui.label(format!("{}/16 markers",e.warp_markers.len()));
+            });
+            if add_marker{
+                let mut best_index=0usize; let mut best_gap=0.0f32; let mut left=(0.0f32,0.0f32);
+                for (i,right) in e.warp_markers.iter().copied().chain(std::iter::once((1.0,1.0))).enumerate(){
+                    let gap=right.0-left.0;if gap>best_gap{best_gap=gap;best_index=i;}left=right;
+                }
+                let left=if best_index==0{(0.0,0.0)}else{e.warp_markers[best_index-1]};
+                let right=e.warp_markers.get(best_index).copied().unwrap_or((1.0,1.0));
+                e.warp_markers.insert(best_index,((left.0+right.0)*0.5,(left.1+right.1)*0.5));
+            }
+            if clear_markers{e.warp_markers.clear();}
+            let mut remove_marker=None;
+            for i in 0..e.warp_markers.len(){
+                let prev=if i==0{(0.0,0.0)}else{e.warp_markers[i-1]};
+                let next=e.warp_markers.get(i+1).copied().unwrap_or((1.0,1.0));
+                let marker=&mut e.warp_markers[i]; let mut source=marker.0*100.0; let mut target=marker.1*100.0;
+                ui.horizontal(|ui|{
+                    ui.label(format!("Marker {}",i+1));
+                    ui.add(egui::DragValue::new(&mut source).range((prev.0*100.0+0.1)..=(next.0*100.0-0.1)).speed(0.1).prefix("Source ").suffix("%"));
+                    ui.add(egui::DragValue::new(&mut target).range((prev.1*100.0+0.1)..=(next.1*100.0-0.1)).speed(0.1).prefix("Target ").suffix("%"));
+                    if ui.button("×").clicked(){remove_marker=Some(i);}
+                });
+                marker.0=(source/100.0).clamp(prev.0+0.001,next.0-0.001);
+                marker.1=(target/100.0).clamp(prev.1+0.001,next.1-0.001);
+            }
+            if let Some(i)=remove_marker{e.warp_markers.remove(i);}
+            if transform || warp_now {
                 let sample=e.sample.as_ref().unwrap();
-                if n>4_000_000 {self.status="Edit exceeds memory limit".into();return;}
-                let input=sample.frames[a..b].to_vec();
-                let rate=sample.rate;
-                let duration=e.stretch_percent as f64/100.;
-                let pitch=e.semitones as f64;
+                if b-a>4_000_000 {self.status="Edit exceeds memory limit".into();return;}
+                let input=sample.frames[a..b].to_vec(); let rate=sample.rate;
+                let duration=e.stretch_percent as f64/100.; let pitch=e.semitones as f64;
+                let markers=e.warp_markers.iter().map(|(s,d)|(*s as f64,*d as f64)).collect::<Vec<_>>();
                 let (tx,rx)=std::sync::mpsc::sync_channel(1);
-                match std::thread::Builder::new().name("audio-transform".into()).spawn(move || {
-                    let result=fl_rust_audio::stretch::transform(&input,rate,duration,pitch);
+                match std::thread::Builder::new().name("audio-warp".into()).spawn(move || {
+                    let result=if warp_now{fl_rust_audio::stretch::warp(&input,rate,&markers,pitch)}else{fl_rust_audio::stretch::transform(&input,rate,duration,pitch)};
                     let _=tx.send(result);
                 }){
                     Ok(_)=>{e.pending=Some((a,b,rx));ctx.request_repaint_after(std::time::Duration::from_millis(50));}

@@ -1320,7 +1320,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fl-rust-audio"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "hound",
  "rayon",
@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "fl-rust-studio"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cpal",
  "eframe",

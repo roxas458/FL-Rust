@@ -1,5 +1,29 @@
 use super::*;
 use fl_rust_audio::plugin_host::{Candidate,discover};
+
+fn launcher_from_arrangement(clips:&[Clip],pattern_count:usize)->[[Option<usize>;8];8]{
+ let mut slots=[[None;8];8]; let mut offsets=[[usize::MAX;8];8];
+ for clip in clips{
+  if clip.track>=8||clip.pattern>=pattern_count||clip.start>=512{continue;}
+  let scene=clip.start/64; let offset=clip.start%64;
+  if offset<offsets[scene][clip.track]{offsets[scene][clip.track]=offset;slots[scene][clip.track]=Some(clip.pattern);}
+ }
+ slots
+}
+fn clips_from_launcher(slots:&[[Option<usize>;8];8],pattern_count:usize)->Vec<Clip>{
+ let mut clips=Vec::new();
+ for (scene,row) in slots.iter().enumerate(){for (track,pattern) in row.iter().enumerate(){
+  if let Some(pattern)=(*pattern).filter(|p|*p<pattern_count){clips.push(Clip{pattern,start:scene*64,track});}
+ }}
+ clips
+}
+fn record_launcher_actions(mut clips:Vec<Clip>,actions:[Option<fl_rust_audio::session::Launch>;8],start:usize,pattern_steps:&[usize])->Vec<Clip>{
+ for (track,action) in actions.into_iter().enumerate(){let Some(action)=action else{continue;};
+  clips.retain(|clip|{let length=pattern_steps.get(clip.pattern).copied().unwrap_or(0);!(clip.track==track&&clip.start<=start&&start<clip.start.saturating_add(length))});
+  if let fl_rust_audio::session::Launch::Pattern(pattern)=action{if pattern<pattern_steps.len()&&clips.len()<128{clips.push(Clip{pattern,start,track});}}
+ }
+ clips
+}
 #[cfg(windows)]
 struct PluginOwner{
  destination:fl_rust_audio::plugin_host::project::Destination,
@@ -63,7 +87,16 @@ impl Studio{
     if ui.button("Enter Session mode").clicked(){if self.send(Command::SessionMode(true)){self.song=false;}}
     if ui.button("Return to Arrangement").clicked(){if self.send(Command::Song(true)){self.song=true;}}
     if ui.button("Stop all").clicked(){self.send(Command::Stop);}
-    ui.label("Right click to assign. Click to launch at next bar in Session mode.");
+    ui.checkbox(&mut self.session_recording,"Record Session launches into Arrangement");
+    ui.horizontal_wrapped(|ui|{
+     if ui.button("Sync Arrangement → Launcher").clicked(){self.session_slots=launcher_from_arrangement(&self.clips,self.bank.len());self.status="Session Launcher rebuilt from the first eight Arrangement tracks and scenes".into();}
+     if ui.button("Merge Launcher → Arrangement").clicked(){
+      let generated=clips_from_launcher(&self.session_slots,self.bank.len());let mut merged=self.clips.clone();
+      for clip in generated{merged.retain(|old|!(old.track==clip.track&&old.start==clip.start));if merged.len()<128{merged.push(clip);}}
+      self.commit_clips(merged);self.status="Launcher scenes merged into Arrangement at 4-bar intervals".into();
+     }
+    });
+    ui.label("Scenes map to 64-step (4-bar) Arrangement blocks. Right-click a slot to assign a pattern.");
     let mut launch=None;
     egui::Grid::new("session_matrix").show(ui,|ui|{
      ui.label("Scene");for t in 0..8{ui.label(format!("Track {}",t+1));}ui.end_row();
@@ -87,7 +120,15 @@ impl Studio{
       }ui.end_row();
      }
     });
-    if let Some(a)=launch{if self.save_pattern(){self.send(Command::SessionLaunch(a,4.));}}
+    if let Some(a)=launch{
+     if self.save_pattern()&&self.send(Command::SessionLaunch(a,4.))&&self.session_recording{
+      let beat=f32::from_bits(self.meter.beat.load(Ordering::Relaxed)) as f64;
+      let start=(((beat/4.0)-0.00001).ceil().max(0.0) as usize).saturating_mul(16).min(4095);
+      let steps=self.bank.iter().map(|p|p.steps).collect::<Vec<_>>();
+      self.commit_clips(record_launcher_actions(self.clips.clone(),a,start,&steps));
+      self.status=format!("Session launch recorded into Arrangement at step {start}");
+     }
+    }
    });self.session_open=open;
   }
   #[cfg(windows)]
@@ -206,6 +247,7 @@ impl Studio{
     self.refresh_plugin_pdc();
    }
    self.plugin_parameter_editor(ctx);
+   self.apply_plugin_automation();
   }
  }
 }
@@ -373,6 +415,7 @@ impl Studio{
   let title=self.plugin_manager.parameter_target.and_then(|target|self.plugin_manager.parameter_sets.iter().find(|p|p.destination==target).map(|p|format!("CLAP Parameters — {}",p.plugin_id))).unwrap_or_else(||"CLAP Parameter Editor".into());
   let mut open=self.plugin_manager.parameter_editor_open;
   let mut changes=Vec::new();
+  let mut automation_add=Vec::new();
   egui::Window::new(title).open(&mut open).default_size([520.0,560.0]).show(ctx,|ui|{
    if let Some(target)=self.plugin_manager.parameter_target{
     if let Some(set)=self.plugin_manager.parameter_sets.iter_mut().find(|p|p.destination==target){
@@ -385,18 +428,26 @@ impl Studio{
        let mut value=old.clamp(parameter.min,parameter.max);
        let mut slider=egui::Slider::new(&mut value,parameter.min..=parameter.max).text(parameter.name.as_str());
        if parameter.flags&1!=0{slider=slider.step_by(1.0);}
-       if ui.add(slider).changed(){
-        if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,value){
-         set.values[index]=value;
-         changes.push((target,event,index,old,parameter.id,value));
-        }
-       }
+       ui.horizontal(|ui|{
+        if ui.add(slider).changed(){if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,value){set.values[index]=value;changes.push((target,event,index,old,parameter.id,value));}}
+        let min=parameter.min as f32;let max=parameter.max as f32;
+        if min.is_finite()&&max.is_finite()&&min<max&&ui.small_button("A").on_hover_text("Create an automation lane for this plugin parameter").clicked(){automation_add.push((target,parameter.id,min,max,value as f32));}
+       });
       }
      });
     }else{ui.label("Apply the plugin graph to inspect its parameters.");}
    }else{ui.label("Select Parameters on an assigned plugin.");}
   });
   self.plugin_manager.parameter_editor_open=open;
+  for (destination,param_id,min,max,value) in automation_add{
+   let bus=match destination{fl_rust_audio::plugin_host::project::Destination::Instrument(ch)=>ch as usize,fl_rust_audio::plugin_host::project::Destination::Insert{bus,..}=>bus as usize};
+   let target=fl_rust_audio::automation::Target::PluginParameter{destination,parameter_id:param_id,min,max};
+   if !self.automation.iter().any(|lane|lane.bus==bus&&lane.target==target){
+    let mut lanes=self.automation.clone();
+    lanes.push(fl_rust_audio::automation::Lane{bus,target,points:vec![fl_rust_audio::automation::Point{beat:0.0,value:value.clamp(min,max)},fl_rust_audio::automation::Point{beat:4.0,value:value.clamp(min,max)}]});
+    if lanes.iter().all(fl_rust_audio::automation::Lane::valid)&&self.send(Command::Automation(lanes.clone())){self.automation=lanes;self.status=format!("Automation lane created for plugin parameter {param_id}");}
+   }
+  }
   for (destination,event,index,previous,param_id,value) in changes{
    if self.send(Command::PluginParameter(destination,event)){
     if let Some(assignment)=self.plugin_manager.assignments.iter_mut().find(|a|a.destination==destination){
@@ -408,5 +459,41 @@ impl Studio{
     if let Some(value)=set.values.get_mut(index){*value=previous;}
    }
   }
+ }
+}
+
+
+#[cfg(windows)]
+impl Studio{
+ fn apply_plugin_automation(&mut self){
+  if !self.song||!self.transport_playing{return;}
+  let beat=f32::from_bits(self.meter.beat.load(Ordering::Relaxed)) as f64;
+  let mut pending=Vec::new();
+  for set in &self.plugin_manager.parameter_sets{for (index,parameter) in set.parameters.iter().enumerate(){
+   let target=fl_rust_audio::automation::Target::PluginParameter{destination:set.destination,parameter_id:parameter.id,min:parameter.min as f32,max:parameter.max as f32};
+   if let Some(lane)=self.automation.iter().find(|lane|lane.target==target){if let Some(value)=lane.value(beat){
+    let value=(value as f64).clamp(parameter.min,parameter.max);
+    if (set.values[index]-value).abs()>0.0001{if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,value){pending.push((set.destination,index,value,event));}}
+   }}
+  }}
+  for (destination,index,value,event) in pending{if self.send(Command::PluginParameter(destination,event)){
+   if let Some(set)=self.plugin_manager.parameter_sets.iter_mut().find(|set|set.destination==destination){if let Some(current)=set.values.get_mut(index){*current=value;}}
+   self.plugin_manager.state_dirty=true;
+  }}
+ }
+}
+#[cfg(test)]
+mod launcher_sync_tests{
+ use super::*;
+ #[test]fn arrangement_to_launcher_uses_earliest_clip_per_four_bar_scene(){
+  let clips=[Clip{pattern:2,start:80,track:1},Clip{pattern:1,start:72,track:1},Clip{pattern:3,start:64,track:0},Clip{pattern:0,start:600,track:0}];
+  let slots=launcher_from_arrangement(&clips,4);assert_eq!(slots[1][1],Some(1));assert_eq!(slots[1][0],Some(3));assert_eq!(slots[0][0],None);
+ }
+ #[test]fn launcher_to_arrangement_uses_fixed_scene_origin(){let mut slots=[[None;8];8];slots[2][3]=Some(5);assert_eq!(clips_from_launcher(&slots,6),vec![Clip{pattern:5,start:128,track:3}]);}
+ #[test]fn recorded_launch_replaces_only_the_overlapping_track_clip(){
+  use fl_rust_audio::session::Launch;
+  let clips=vec![Clip{pattern:0,start:0,track:0},Clip{pattern:1,start:0,track:1}];
+  let next=record_launcher_actions(clips,[Some(Launch::Pattern(2)),None,None,None,None,None,None,None],16,&[16,32,64]);
+  assert_eq!(next.len(),2);assert!(next.contains(&Clip{pattern:2,start:16,track:0}));assert!(next.contains(&Clip{pattern:1,start:0,track:1}));
  }
 }

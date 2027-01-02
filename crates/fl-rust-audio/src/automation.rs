@@ -1,14 +1,35 @@
 //! Validated, sample-position evaluated mixer automation.
 #[derive(Clone,Copy,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
-pub enum Target { Gain, Pan, FxWet(usize), FxAmount(usize), SynthCutoff, SynthResonance, SynthMix, SynthNoise }
+pub enum Target {
+ Gain, Pan, FxWet(usize), FxAmount(usize),
+ SynthCutoff, SynthResonance, SynthMix, SynthNoise,
+ PluginParameter { destination: crate::plugin_host::project::Destination, parameter_id:u32, min:f32, max:f32 }
+}
 #[derive(Clone,Copy,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Point { pub beat:f64, pub value:f32 }
 #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Lane { pub bus:usize, pub target:Target, pub points:Vec<Point> }
 impl Lane {
  pub fn valid(&self)->bool {
-  self.bus<33 && match self.target {Target::FxWet(s)|Target::FxAmount(s)=>s<10,Target::SynthCutoff|Target::SynthResonance|Target::SynthMix|Target::SynthNoise=>self.bus<32,_=>true} && !self.points.is_empty() && self.points.len()<=4096 &&
-  self.points.iter().all(|p|p.beat.is_finite()&&p.beat>=0.&&match self.target{Target::Gain=>(0.0..=2.0).contains(&p.value),Target::Pan=>(-1.0..=1.0).contains(&p.value),Target::SynthCutoff=>(20.0..=20000.0).contains(&p.value),Target::SynthResonance=>(0.5..=10.0).contains(&p.value),_ => (0.0..=1.0).contains(&p.value)}) &&
+  if self.bus>=33 || self.points.is_empty() || self.points.len()>4096 { return false; }
+  let (min,max)=match self.target {
+   Target::Gain=>(0.0,2.0), Target::Pan=>(-1.0,1.0),
+   Target::SynthCutoff if self.bus<32=>(20.0,20000.0),
+   Target::SynthResonance if self.bus<32=>(0.5,10.0),
+   Target::SynthMix|Target::SynthNoise if self.bus<32=>(0.0,1.0),
+   Target::FxWet(slot)|Target::FxAmount(slot) if slot<10=>(0.0,1.0),
+   Target::PluginParameter{destination,min,max,..}=>{
+    let destination_bus=match destination {
+     crate::plugin_host::project::Destination::Instrument(ch) if ch<32=>ch as usize,
+     crate::plugin_host::project::Destination::Insert{bus,slot} if bus<33&&slot<10=>bus as usize,
+     _=>return false,
+    };
+    if self.bus!=destination_bus || !min.is_finite() || !max.is_finite() || min>=max { return false; }
+    (min,max)
+   },
+   _=>return false,
+  };
+  self.points.iter().all(|p|p.beat.is_finite()&&p.beat>=0.&&p.value.is_finite()&&(min..=max).contains(&p.value)) &&
   self.points.windows(2).all(|p|p[0].beat<p[1].beat)
  }
  /// Move without crossing adjacent points; reject invalid edits atomically.
@@ -74,3 +95,12 @@ pub(super) fn synth_at(mut s:crate::synth::Synth,ch:usize,lanes:&[Lane],beat:Opt
 
 #[cfg(test)]
 #[test] fn point_move_preserves_order(){let mut l=Lane{bus:0,target:Target::Gain,points:vec![Point{beat:0.,value:1.},Point{beat:2.,value:1.},Point{beat:4.,value:1.}]};assert!(l.move_point(1,8.,0.5));assert!(l.valid());assert!(l.points[1].beat<4.);assert!(!l.move_point(1,1.,99.));assert!(l.valid());}
+
+#[cfg(test)]
+mod plugin_automation_tests{
+ use super::*;use crate::plugin_host::project::Destination;
+ #[test]fn plugin_parameter_lane_requires_matching_destination_and_range(){
+  let lane=Lane{bus:2,target:Target::PluginParameter{destination:Destination::Insert{bus:2,slot:1},parameter_id:77,min:0.0,max:1.0},points:vec![Point{beat:0.0,value:0.2},Point{beat:4.0,value:0.8}]};
+  assert!(lane.valid());let mut wrong=lane.clone();wrong.bus=1;assert!(!wrong.valid());let mut out=lane.clone();out.points[0].value=1.2;assert!(!out.valid());
+ }
+}
