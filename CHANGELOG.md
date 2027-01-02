@@ -1,5 +1,13 @@
 # FL-Rust changelog
 
+## 0.13.0 — Piano Roll workflow, Arrangement clip editing and Inspector
+
+- Add independent pattern-clip length/source-offset fields with serde defaults so older project files continue to load.
+- Add drag handles for moving, right-edge extending and left/right trimming individual Arrangement clips without mutating the shared source pattern; extended clips repeat the source pattern and offline rendering respects the clip duration.
+- Improve Piano Roll drawing with click-drag note creation/length editing, configurable snap, zoom and horizontal mouse-wheel panning, visible resize handles and direct Copy/Paste controls.
+- Add a persistent right-side Inspector with selected clip crop/position/length controls, pattern length presets and selected-channel gain/pan/enable/mute controls.
+- Add regression tests for legacy clip decoding, source-offset wrapping, clip validation, and independent clip edge trimming.
+
 ## 0.12.0 — Clip Launcher, Audio Warp and plugin automation
 
 - Add bidirectional Arrangement/Session workflows: rebuild Launcher slots from Arrangement clips, merge Launcher scenes into Arrangement on four-bar boundaries and optionally record quantized Session launches directly into Arrangement.

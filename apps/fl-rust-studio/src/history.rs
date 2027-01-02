@@ -160,6 +160,8 @@ mod tests {
             pattern: 0,
             start: 16,
             track: 3,
+            length: 0,
+            offset: 0,
         };
         studio.commit_clips(vec![clip]);
         studio.history(false);

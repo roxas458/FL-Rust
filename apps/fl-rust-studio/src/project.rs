@@ -227,7 +227,7 @@ impl Studio {
         }
         if p.clips
             .iter()
-            .any(|c| c.pattern >= bank.len() || c.track >= 128 || c.start >= 4096)
+            .any(|c| c.pattern >= bank.len() || !c.valid_for(bank[c.pattern].steps))
         {
             return Err("Invalid playlist clip".into());
         }

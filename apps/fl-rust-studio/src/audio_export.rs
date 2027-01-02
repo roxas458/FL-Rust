@@ -700,10 +700,9 @@ fn export_project(
     }
 
     if project.clips.len() > 128
-        || project
-            .clips
-            .iter()
-            .any(|clip| clip.pattern >= project.patterns.len() || clip.start >= 4096 || clip.track >= 128)
+        || project.clips.iter().any(|clip| {
+            project.patterns.get(clip.pattern).map_or(true, |pattern| !clip.valid_for(pattern.steps))
+        })
     {
         return Err("Arrangement contains invalid pattern clips".into());
     }
@@ -758,7 +757,7 @@ fn export_project(
     let pattern_end = project
         .clips
         .iter()
-        .map(|clip| clip.start.saturating_add(project.patterns[clip.pattern].steps))
+        .map(|clip| clip.start.saturating_add(clip.effective_length(project.patterns[clip.pattern].steps)))
         .max()
         .unwrap_or(0);
     let audio_end = project

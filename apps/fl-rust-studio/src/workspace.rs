@@ -191,6 +191,109 @@ impl eframe::App for Studio {
                     if open_roll { self.open_piano_roll(); }
                 }
             });
+        egui::SidePanel::right("studio_inspector")
+            .default_width(248.0)
+            .min_width(205.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(tr(self.russian, "Inspector", "Инспектор"));
+                    ui.label(egui::RichText::new("●").color(egui::Color32::LIGHT_GREEN));
+                });
+                ui.separator();
+                ui.collapsing(tr(self.russian, "Selected clip", "Выбранный клип"), |ui| {
+                    if let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) {
+                        let mut clip = self.clips[index];
+                        let pattern_steps = self.bank[clip.pattern].steps;
+                        let mut start = clip.start;
+                        let mut length = clip.effective_length(pattern_steps);
+                        let mut offset = clip.offset;
+                        let mut changed = false;
+                        ui.label(self.pattern_names[clip.pattern].as_str());
+                        changed |= ui.add(egui::DragValue::new(&mut start).range(0..=4095).prefix("Start ")).changed();
+                        let max_length = 4096usize.saturating_sub(start).max(1);
+                        changed |= ui.add(egui::DragValue::new(&mut length).range(1..=max_length).prefix("Length ")).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut offset).range(0..=pattern_steps.saturating_sub(1)).prefix("Source ")).changed();
+                        let reset_crop = ui.button(tr(self.russian, "Reset crop", "Сбросить обрезку")).clicked();
+                        if reset_crop { offset = 0; length = pattern_steps; changed = true; }
+                        if changed {
+                            clip.start = start.min(4095);
+                            clip.offset = offset.min(pattern_steps.saturating_sub(1));
+                            clip.length = if clip.offset == 0 && length == pattern_steps { 0 } else { length };
+                            let mut clips = self.clips.clone();
+                            clips[index] = clip;
+                            self.commit_clips(clips);
+                        }
+                        ui.small(format!("Visible {} steps · source pattern {} steps", clip.effective_length(pattern_steps), pattern_steps));
+                        ui.horizontal(|ui| {
+                            if ui.button("← Bar").clicked() && clip.start >= 16 {
+                                clip.start -= 16;
+                                let mut clips = self.clips.clone(); clips[index] = clip; self.commit_clips(clips);
+                            }
+                            if ui.button("Bar →").clicked() && clip.start + clip.effective_length(pattern_steps) + 16 <= 4096 {
+                                clip.start += 16;
+                                let mut clips = self.clips.clone(); clips[index] = clip; self.commit_clips(clips);
+                            }
+                        });
+                        if ui.button(tr(self.russian, "Open Piano Roll", "Открыть Piano Roll")).clicked() {
+                            self.choose_pattern(clip.pattern); self.open_piano_roll();
+                        }
+                    } else {
+                        ui.label(tr(self.russian, "Select a Playlist clip to edit its position, length and crop.", "Выберите клип в Playlist, чтобы менять позицию, длину и обрезку."));
+                    }
+                });
+                ui.separator();
+                ui.collapsing(tr(self.russian, "Pattern", "Паттерн"), |ui| {
+                    ui.label(self.pattern_names[self.pattern_id].as_str());
+                    ui.horizontal_wrapped(|ui| {
+                        for steps in [16, 32, 64] {
+                            if ui.selectable_label(self.steps == steps, format!("{steps} steps")).clicked() {
+                                self.set_pattern_steps(steps);
+                            }
+                        }
+                    });
+                    ui.label(format!("{} notes · {} active channels", self.notes.iter().map(Vec::len).sum::<usize>(), self.active.iter().filter(|&&v| v).count()));
+                    ui.horizontal(|ui| {
+                        if ui.button("Duplicate").clicked() { self.duplicate_pattern(); }
+                        if ui.button("New").clicked() { self.create_pattern(); }
+                    });
+                    if ui.button(tr(self.russian, "Open Piano Roll", "Открыть Piano Roll")).clicked() { self.open_piano_roll(); }
+                });
+                ui.separator();
+                ui.collapsing(tr(self.russian, "Selected channel", "Выбранный канал"), |ui| {
+                    let ch = self.selected.min(31);
+                    ui.label(self.names[ch].as_str());
+                    let mut active = self.active[ch];
+                    if ui.checkbox(&mut active, tr(self.russian, "Enabled", "Включён")).changed() && self.send(Command::Active(ch, active)) {
+                        self.active[ch] = active;
+                    }
+                    let mut gain = self.gain[ch];
+                    if ui.add(egui::Slider::new(&mut gain, 0.0..=2.0).text("Gain")).changed() && self.send(Command::Gain(ch, gain)) {
+                        self.gain[ch] = gain;
+                    }
+                    let mut pan = self.pan[ch];
+                    if ui.add(egui::Slider::new(&mut pan, -1.0..=1.0).text("Pan")).changed() && self.send(Command::Pan(ch, pan)) {
+                        self.pan[ch] = pan;
+                    }
+                    let mut muted = self.muted[ch];
+                    if ui.checkbox(&mut muted, tr(self.russian, "Mute", "Без звука")).changed() && self.send(Command::Mute(ch, muted)) {
+                        self.muted[ch] = muted;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Piano Roll").clicked() { self.open_piano_roll(); }
+                        if ui.button("Mixer").clicked() { self.mixer_open = true; }
+                    });
+                });
+                ui.separator();
+                ui.collapsing(tr(self.russian, "Workspace", "Рабочая область"), |ui| {
+                    if ui.button("Channel Rack").clicked() { self.rack_open = true; }
+                    if ui.button("Browser").clicked() { self.browser = !self.browser; }
+                    if ui.button("Automation").clicked() { self.automation_open = true; }
+                    if ui.button("Session Launcher").clicked() { self.session_open = true; }
+                });
+                ui.separator();
+                ui.small(format!("{} patterns · {} clips · {} audio regions", self.bank.len(), self.clips.len(), self.media.items.len()));
+            });
         if self.rack_open && self.rack_docked {
             egui::TopBottomPanel::bottom("docked_channel_rack")
                 .resizable(true)
