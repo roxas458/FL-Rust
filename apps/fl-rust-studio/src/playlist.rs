@@ -13,8 +13,8 @@ fn playlist_clip_edge_hit(
         let steps = *pattern_lengths.get(clip.pattern)?;
         let left = ruler_left + clip.start as f32 * step_width;
         let right = left + clip.effective_length(steps) as f32 * step_width;
-        if (pointer_x - right).abs() <= 8.0 { Some((index, 1)) }
-        else if (pointer_x - left).abs() <= 8.0 { Some((index, -1)) }
+        if (pointer_x - right).abs() <= 12.0 { Some((index, 1)) }
+        else if (pointer_x - left).abs() <= 12.0 { Some((index, -1)) }
         else { None }
     })
 }
@@ -27,7 +27,8 @@ impl Studio {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Draw / Move / Trim")
-                .on_hover_text("Drag a clip body to move it. Drag the right edge to extend/shorten; drag the left edge to crop/extend the source. Double-click opens Piano Roll.");
+                .on_hover_text("Drag a clip body to move it. Drag either edge to resize or crop. Ctrl + mouse wheel zooms around the timeline; double-click opens Piano Roll.");
+            ui.small("Ctrl + wheel: timeline zoom · drag left/right clip edge: crop / resize");
             if ui.small_button("Duplicate clip").clicked() { self.duplicate_selected_clip(); }
             if ui.small_button("Copy").clicked() { self.copy_selected_clip(); }
             if ui.small_button("Paste").clicked() { self.paste_playlist_clip(); }
@@ -40,6 +41,12 @@ impl Studio {
                     }
                 });
             ui.add(egui::Slider::new(&mut self.timeline_zoom, 2.0..=32.0).text("Zoom"));
+            if ui.small_button("−").on_hover_text("Zoom out").clicked() {
+                self.timeline_zoom = (self.timeline_zoom / 1.2).clamp(2.0, 32.0);
+            }
+            if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+                self.timeline_zoom = (self.timeline_zoom * 1.2).clamp(2.0, 32.0);
+            }
             if ui
                 .button(tr(self.russian, "Reset zoom", "Сбросить масштаб"))
                 .clicked()
@@ -124,6 +131,17 @@ impl Studio {
             if changed&&lanes.iter().all(fl_rust_audio::automation::Lane::valid)&&self.send(Command::Automation(lanes.clone())){self.automation=lanes;}
         });
         egui::ScrollArea::both().show(ui, |ui| {
+            let (scroll, modifiers, pointer) = ui.input(|input| (
+                input.raw_scroll_delta,
+                input.modifiers,
+                input.pointer.hover_pos(),
+            ));
+            if (modifiers.ctrl || modifiers.command)
+                && scroll.y.abs() > 0.0
+                && pointer.is_some_and(|pos| ui.clip_rect().contains(pos))
+            {
+                self.timeline_zoom = (self.timeline_zoom * (1.0 + scroll.y * 0.002)).clamp(2.0, 32.0);
+            }
             let w = self.timeline_zoom;
             let h = 40.0;
             ui.allocate_space(egui::vec2(80.0 + 4096.0 * w, 18.0));
@@ -195,8 +213,19 @@ impl Studio {
                     egui::Color32::from_rgb(89, 126, 113),
                 );
                 if self.playlist_selected_clip == Some(clip_index) {
-                    p.rect_filled(egui::Rect::from_min_size(rect.left_top(), egui::vec2(5.0, rect.height())), 1.0, egui::Color32::from_rgb(235, 190, 90));
-                    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.right() - 5.0, rect.top()), egui::vec2(5.0, rect.height())), 1.0, egui::Color32::from_rgb(235, 190, 90));
+                    let grip = egui::Color32::from_rgb(245, 196, 94);
+                    p.rect_filled(egui::Rect::from_min_size(rect.left_top(), egui::vec2(9.0, rect.height())), 2.0, grip);
+                    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.right() - 9.0, rect.top()), egui::vec2(9.0, rect.height())), 2.0, grip);
+                    for offset_x in [3.0, 6.0] {
+                        p.line_segment(
+                            [egui::pos2(rect.left() + offset_x, rect.top() + 5.0), egui::pos2(rect.left() + offset_x, rect.bottom() - 5.0)],
+                            egui::Stroke::new(1.0, egui::Color32::from_black_alpha(95)),
+                        );
+                        p.line_segment(
+                            [egui::pos2(rect.right() - offset_x, rect.top() + 5.0), egui::pos2(rect.right() - offset_x, rect.bottom() - 5.0)],
+                            egui::Stroke::new(1.0, egui::Color32::from_black_alpha(95)),
+                        );
+                    }
                 }
                 p.text(
                     rect.left_top() + egui::vec2(4.0, 8.0),
