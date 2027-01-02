@@ -220,6 +220,8 @@ impl Studio {
                     pattern: i,
                     start: i * 64,
                     track: 0,
+                    length: 0,
+                    offset: 0,
                 })
                 .collect();
             p.names = (0..32)
