@@ -450,7 +450,7 @@ impl Studio{
    let target=fl_rust_audio::automation::Target::PluginParameter{destination,parameter_id:param_id,min,max};
    if !self.automation.iter().any(|lane|lane.bus==bus&&lane.target==target){
     let mut lanes=self.automation.clone();
-    lanes.push(fl_rust_audio::automation::Lane{bus,target,points:vec![fl_rust_audio::automation::Point{beat:0.0,value:value.clamp(min,max)},fl_rust_audio::automation::Point{beat:4.0,value:value.clamp(min,max)}]});
+    lanes.push(fl_rust_audio::automation::Lane{bus,target,points:vec![fl_rust_audio::automation::Point{beat:0.0,value:value.clamp(min,max)},fl_rust_audio::automation::Point{beat:4.0,value:value.clamp(min,max)}],curve:fl_rust_audio::automation::CurveMode::Linear});
     if lanes.iter().all(fl_rust_audio::automation::Lane::valid)&&self.send(Command::Automation(lanes.clone())){self.automation=lanes;self.status=format!("Automation lane created for plugin parameter {param_id}");}
    }
   }
