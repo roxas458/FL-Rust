@@ -1,5 +1,30 @@
 # FL-Rust changelog
 
+## 0.15.0 — Visual refresh and production workflow tools
+
+### Visual system
+- Rebuild the dark visual theme with deeper graphite surfaces, restrained amber accents, higher-contrast text and clearer widget states.
+- Improve toolbar button sizing, hover feedback and active-state outlines.
+- Give Channel Rack channels distinct row surfaces and visually group four-step beat sections.
+
+### Piano Roll
+- Add Quick Chop to split selected notes (or all notes when nothing is selected) using the current snap interval.
+- Add Glue to merge touching or overlapping notes of the same pitch.
+- Preserve selection on the generated or merged notes and add regression coverage for chopping and gluing.
+
+### Arrangement and transport
+- Add Split at playhead for selected Arrangement clips while preserving source offsets and non-destructive clip lengths.
+- Hold Alt while drawing or dragging clips to bypass the larger snap setting and move by individual timeline steps.
+- Add Ctrl+B as an additional clip-duplicate shortcut.
+- Add Tap Tempo using recent tap intervals and keep BPM in the supported 20–300 range.
+
+### Browser
+- Rebuild Browser navigation around All, Project, Plugins, Samples and Starred tabs.
+- Star/unstar samples from the folder tree and retain favorites in workspace preferences.
+- Add a dedicated searchable favorites list with preview, load and remove actions.
+- Improve quick access to project patterns, Playlist, Channel Rack, Piano Roll, the native synth and CLAP manager.
+
+
 ## 0.14.0 — Precision Piano Roll, Arrangement zoom and Inspector
 
 ### Piano Roll
