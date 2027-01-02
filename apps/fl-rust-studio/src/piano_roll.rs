@@ -229,23 +229,38 @@ impl Studio {
                     self.commit_notes(ch, notes);
                 }
             }
-            if ui.button("Arpeggiate").clicked() {
-                let mut notes = self.notes[ch].clone();
-                let mut indices = self.multi.clone();
-                indices.sort_by_key(|&i| (notes[i].step, notes[i].key));
-                let mut previous = None;
-                let mut rank = 0;
-                for i in indices {
-                    let n = &mut notes[i];
-                    if previous != Some(n.step) {
-                        previous = Some(n.step);
-                        rank = 0;
+            ui.add(egui::Slider::new(&mut self.arp_spacing, 1..=8).text("Arp spacing"));
+            ui.add(egui::Slider::new(&mut self.arp_gate, 1..=16).text("Arp gate"));
+            for (label, mode) in [("Arp ↑", 0), ("Arp ↓", 1), ("Arp ↕", 2), ("Arp Random", 3)] {
+                if ui.add_enabled(self.multi.len() > 1, egui::Button::new(label)).clicked() {
+                    let (notes, selected) = piano_tools::arpeggiate_selected(
+                        &self.notes[ch], &self.multi, mode, self.arp_spacing, self.arp_gate, self.steps,
+                    );
+                    if notes != self.notes[ch] {
+                        self.commit_notes(ch, notes);
+                        self.multi = selected;
+                        self.multi_channel = ch;
+                        self.note_selected = self.multi.first().copied().map(|index| (ch, index));
                     }
-                    n.step = (n.step + rank).min(self.steps - 1);
-                    n.length = 1;
-                    rank += 1;
                 }
-                self.commit_notes(ch, notes);
+            }
+            if ui.button(if self.scale_mode == 2 { "Generate i–VI–III–VII" } else { "Generate I–V–vi–IV" }).clicked() {
+                let mut notes = self.notes[ch].clone();
+                let generated = piano_tools::chord_progression(self.scale_root, self.scale_mode, self.steps, self.note_velocity);
+                let before = notes.len();
+                for note in generated {
+                    if notes.len() >= 128 { break; }
+                    if !notes.iter().any(|existing| existing.key == note.key && existing.step == note.step) {
+                        notes.push(note);
+                    }
+                }
+                if notes.len() > before {
+                    self.commit_notes(ch, notes);
+                    self.multi = (before..self.notes[ch].len()).collect();
+                    self.multi_channel = ch;
+                    self.note_selected = self.multi.first().copied().map(|index| (ch, index));
+                    self.status = format!("Generated {} chord notes", self.multi.len());
+                }
             }
             if ui.button("Humanize timing").clicked() {
                 let mut notes = self.notes[ch].clone();
