@@ -57,6 +57,29 @@ impl Studio {
                     .monospace()
                     .size(24.0),
                 );
+                if ui.small_button("Tap").on_hover_text("Tap a rhythm to set project tempo").clicked() {
+                    let now = std::time::Instant::now();
+                    self.tap_times.retain(|tap| now.duration_since(*tap).as_secs_f32() <= 5.0);
+                    self.tap_times.push(now);
+                    if self.tap_times.len() > 6 {
+                        self.tap_times.remove(0);
+                    }
+                    if self.tap_times.len() >= 2 {
+                        let intervals: Vec<f32> = self.tap_times.windows(2)
+                            .map(|pair| pair[1].duration_since(pair[0]).as_secs_f32())
+                            .filter(|seconds| *seconds > 0.0)
+                            .collect();
+                        if !intervals.is_empty() {
+                            let average = intervals.iter().sum::<f32>() / intervals.len() as f32;
+                            let tapped_bpm = (60.0 / average).clamp(20.0, 300.0) as f64;
+                            if self.send(Command::Bpm(tapped_bpm)) {
+                                self.bpm = tapped_bpm;
+                                self.refresh_timeline();
+                                self.status = format!("Tempo set to {:.1} BPM", tapped_bpm);
+                            }
+                        }
+                    }
+                }
                 let mut bpm = self.bpm;
                 if ui
                     .add(
