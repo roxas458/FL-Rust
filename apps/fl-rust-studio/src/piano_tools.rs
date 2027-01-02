@@ -118,6 +118,10 @@ pub(super) fn strum_selected(notes: &mut [super::PianoNote], indices: &[usize], 
 mod piano_tools_tests {
     use super::*;
 
+    fn note(key: u8, step: usize, length: usize) -> super::super::PianoNote {
+        super::super::PianoNote { key, step, length, velocity: 0.8 }
+    }
+
     #[test]
     fn quick_chop_splits_selected_notes_and_keeps_remainder() {
         let notes = [note(60, 0, 10), note(64, 12, 4)];
