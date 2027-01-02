@@ -204,10 +204,12 @@ impl Studio {
                                 let a = position(pair[0]);
                                 let b = position(pair[1]);
                                 match lane.curve {
-                                    CurveMode::Linear => painter.line_segment(
-                                        [a, b],
-                                        egui::Stroke::new(2.0, egui::Color32::LIGHT_GREEN),
-                                    ),
+                                    CurveMode::Linear => {
+                                        painter.line_segment(
+                                            [a, b],
+                                            egui::Stroke::new(2.0, egui::Color32::LIGHT_GREEN),
+                                        );
+                                    },
                                     CurveMode::Hold => {
                                         painter.line_segment(
                                             [a, egui::pos2(b.x, a.y)],
