@@ -55,7 +55,7 @@ impl Studio {
             self.multi_channel = ch;
         }
         self.multi.retain(|&i| i < self.notes[ch].len());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button(tr(self.russian, "Select all", "Выделить всё"))
                 .clicked()
