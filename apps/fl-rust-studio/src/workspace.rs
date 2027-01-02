@@ -28,6 +28,7 @@ impl eframe::App for Studio {
                 piano_max: self.piano_max,
                 rack_pin: self.rack_pin,
                 mixer_pin: self.mixer_pin,
+                browser_favorites: self.browser_favorites.clone(),
                 folder: self.folder.clone(),
                 zoom: self.zoom,
                 low: self.low_performance,
