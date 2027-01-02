@@ -105,7 +105,7 @@ mod tests{
   assert_eq!(make(CurveMode::Smooth).value(1.0),Some(0.15625));
  }
  #[test]fn legacy_lane_defaults_to_linear_curve(){
-  let data=br#"{\"bus\":0,\"target\":\"Gain\",\"points\":[{\"beat\":0.0,\"value\":0.5}]}"#;
+  let data=br#"{"bus":0,"target":"Gain","points":[{"beat":0.0,"value":0.5}]}"#;
   let lane:Lane=serde_json::from_slice(data).unwrap();
   assert_eq!(lane.curve,CurveMode::Linear);
  }
