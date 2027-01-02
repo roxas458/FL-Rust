@@ -111,6 +111,7 @@ impl Studio {
         self.bank = next_bank;
         self.pattern_names = next_names;
         self.session_slots = next_slots;
+        self.playlist_selected_clip = None;
         if !self.apply_clips(next_clips) { return; }
         self.activate_pattern(next_selected);
         self.undo_stack.clear();
@@ -123,6 +124,48 @@ impl Studio {
         if self.apply_clips(clips) && self.clip_drag.is_none() && self.clips != old {
             self.record_edit(Edit::Arrangement(old, self.clips.clone()));
         }
+    }
+    pub(super) fn selected_clip_length(&self, clip: Clip) -> usize {
+        self.bank.get(clip.pattern).map_or(16, |pattern| pattern.steps)
+    }
+    pub(super) fn duplicate_selected_clip(&mut self) {
+        let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) else {
+            self.status = "Select a Playlist clip first".into();
+            return;
+        };
+        if self.clips.len() >= 128 { self.status = "Playlist clip limit: 128".into(); return; }
+        let mut clip = self.clips[index];
+        clip.start = clip.start.saturating_add(self.selected_clip_length(clip)).min(4095);
+        let mut next = self.clips.clone();
+        next.push(clip);
+        let new_index = next.len() - 1;
+        self.commit_clips(next);
+        if self.clips.get(new_index) == Some(&clip) { self.playlist_selected_clip = Some(new_index); }
+    }
+    pub(super) fn delete_selected_clip(&mut self) {
+        let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) else { return; };
+        let mut next = self.clips.clone();
+        next.remove(index);
+        self.commit_clips(next);
+        self.playlist_selected_clip = if self.clips.is_empty() { None } else { Some(index.min(self.clips.len() - 1)) };
+    }
+    pub(super) fn copy_selected_clip(&mut self) {
+        self.playlist_clip_clipboard = self.playlist_selected_clip.and_then(|i| self.clips.get(i).copied());
+        if self.playlist_clip_clipboard.is_none() { self.status = "Select a Playlist clip first".into(); }
+    }
+    pub(super) fn paste_playlist_clip(&mut self) {
+        if self.clips.len() >= 128 { self.status = "Playlist clip limit: 128".into(); return; }
+        let Some(mut clip) = self.playlist_clip_clipboard else { return; };
+        let start = self.playlist_selected_clip.and_then(|i| self.clips.get(i).copied())
+            .map(|selected| selected.start.saturating_add(self.selected_clip_length(selected)))
+            .unwrap_or_else(|| clip.start.saturating_add(self.selected_clip_length(clip)));
+        let snap = self.playlist_snap.max(1);
+        clip.start = ((start / snap) * snap).min(4095);
+        let mut next = self.clips.clone();
+        next.push(clip);
+        let new_index = next.len() - 1;
+        self.commit_clips(next);
+        if self.clips.get(new_index) == Some(&clip) { self.playlist_selected_clip = Some(new_index); }
     }
     pub(super) fn apply_clips(&mut self, clips: Vec<Clip>) -> bool {
         if clips.len() > 128

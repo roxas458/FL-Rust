@@ -75,7 +75,7 @@ impl Studio {
                 self.commit_notes(ch, notes);
                 self.multi.clear();
             }
-            for (label, delta) in [("Transpose +1", 1), ("Transpose -1", -1)] {
+            for (label, delta) in [("Transpose +1", 1), ("Transpose -1", -1), ("Octave +", 12), ("Octave -", -12)] {
                 if ui.button(label).clicked() {
                     let mut notes = self.notes[ch].clone();
                     for &i in &self.multi {
@@ -118,6 +118,26 @@ impl Studio {
                     let next = starts.iter().copied().find(|&step| step > notes[i].step).unwrap_or(self.steps);
                     notes[i].length = next.saturating_sub(notes[i].step).max(1).min(self.steps - notes[i].step);
                 }
+                self.commit_notes(ch, notes);
+            }
+            if ui.button("Fit to scale").clicked() {
+                let mut notes = self.notes[ch].clone();
+                for &i in &self.multi {
+                    if let Some(note) = notes.get_mut(i) { note.key = piano_tools::fit_key_to_scale(note.key, self.scale_root, self.scale_mode); }
+                }
+                self.commit_notes(ch, notes);
+            }
+            if ui.button("Invert pitches").clicked() && !self.multi.is_empty() {
+                let mut notes = self.notes[ch].clone();
+                let selected: Vec<usize> = self.multi.iter().copied().filter(|&i| i < notes.len()).collect();
+                if let (Some(low), Some(high)) = (selected.iter().map(|&i| notes[i].key).min(), selected.iter().map(|&i| notes[i].key).max()) {
+                    for i in selected { notes[i].key = low + high - notes[i].key; }
+                    self.commit_notes(ch, notes);
+                }
+            }
+            if ui.button("Strum →").clicked() && self.multi.len() > 1 {
+                let mut notes = self.notes[ch].clone();
+                piano_tools::strum_selected(&mut notes, &self.multi, 1, self.steps);
                 self.commit_notes(ch, notes);
             }
             if ui.button("Quantize 1/4").clicked() {
@@ -263,6 +283,8 @@ impl Studio {
             ui.add(egui::Slider::new(&mut self.note_length, 1..=16).text("Length (steps)"));
             ui.add(egui::Slider::new(&mut self.note_velocity, 0.0..=1.0).text("Velocity"));
         });
+        self.piano_cursor_step = self.piano_cursor_step.min(self.steps.saturating_sub(1));
+        ui.label(format!("Paste position: step {} · click the grid to change", self.piano_cursor_step + 1));
         let cell = egui::vec2(24.0 * self.piano_zoom, 20.0);
         let visible_steps = ((ui.available_width() - 64.0) / cell.x).floor().max(1.0) as usize;
         let max_offset = self.steps.saturating_sub(visible_steps);
@@ -417,6 +439,7 @@ impl Studio {
                     }
                     if pos.x >= r.left() + 64.0 && r.contains(pos) {
                         let step = ((pos.x - r.left() - 64.0 + offset) / cell.x) as usize;
+                        self.piano_cursor_step = step.min(self.steps.saturating_sub(1));
                         let key = 108 - ((pos.y - r.top()) / cell.y).floor().clamp(0.0, 87.0) as u8;
                         let hit = self.notes[ch].iter().rposition(|n| {
                             n.key == key && step >= n.step && step < n.step + n.length

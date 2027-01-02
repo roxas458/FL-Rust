@@ -4,11 +4,15 @@ impl Studio {
         ui.label(egui::RichText::new("Playlist — Arrangement").strong());
         ui.horizontal_wrapped(|ui| {
             ui.label("Draw / Move")
-                .on_hover_text("Click to place; right-click to remove; drag to move.");
+                .on_hover_text("Click to select/place; double-click a pattern clip to open Piano Roll; right-click to remove; drag to move.");
+            if ui.small_button("Duplicate clip").clicked() { self.duplicate_selected_clip(); }
+            if ui.small_button("Copy").clicked() { self.copy_selected_clip(); }
+            if ui.small_button("Paste").clicked() { self.paste_playlist_clip(); }
+            if ui.small_button("Delete").clicked() { self.delete_selected_clip(); }
             egui::ComboBox::from_id_salt("playlist_snap")
                 .selected_text(format!("Snap: {}", self.playlist_snap))
                 .show_ui(ui, |ui| {
-                    for (n, label) in [(1, "Step"), (4, "Beat"), (16, "Bar")] {
+                    for (n, label) in [(1, "Step"), (2, "1/8"), (4, "Beat"), (8, "Half bar"), (16, "Bar")] {
                         ui.selectable_value(&mut self.playlist_snap, n, label);
                     }
                 });
@@ -144,7 +148,7 @@ impl Studio {
                     ),
                 );
             }
-            for c in &self.clips {
+            for (clip_index, c) in self.clips.iter().enumerate() {
                 let len = if c.pattern == self.pattern_id {
                     self.steps
                 } else {
@@ -159,6 +163,9 @@ impl Studio {
                 );
                 if !rect.intersects(ui.clip_rect()) {
                     continue;
+                }
+                if self.playlist_selected_clip == Some(clip_index) {
+                    p.rect_filled(rect.expand(2.0), 3.0, egui::Color32::GOLD);
                 }
                 p.rect_filled(rect, 2.0, egui::Color32::from_rgb(67, 100, 92));
                 p.rect_filled(
@@ -303,15 +310,18 @@ impl Studio {
                     if let Some(i) = hit(step, track) {
                         clips.remove(i);
                         self.commit_clips(clips.clone());
+                        self.playlist_selected_clip = if self.clips.is_empty() { None } else { Some(i.min(self.clips.len() - 1)) };
                     }
                 } else if pos.x >= r.left() + 80.0 && response.double_clicked() {
                     if let Some(i) = hit(step, track) {
+                        self.playlist_selected_clip = Some(i);
                         let pattern_id = clips[i].pattern;
                         self.choose_pattern(pattern_id);
                         self.open_piano_roll();
                     }
                 } else if pos.x >= r.left() + 80.0 && response.clicked() {
                     if let Some(i) = hit(step, track) {
+                        self.playlist_selected_clip = Some(i);
                         self.choose_pattern(clips[i].pattern);
                     } else if clips.len() < 128 {
                         clips.push(Clip {
@@ -320,11 +330,13 @@ impl Studio {
                             track,
                         });
                         self.commit_clips(clips.clone());
+                        self.playlist_selected_clip = self.clips.len().checked_sub(1);
                     }
                 } else if response.drag_started() {
                     let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
                     let (s, t) = locate(origin);
                     if let Some(i) = hit(s, t) {
+                        self.playlist_selected_clip = Some(i);
                         self.clip_drag = Some((i, clips[i], origin));
                     }
                 }

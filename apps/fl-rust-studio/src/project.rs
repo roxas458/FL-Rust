@@ -379,6 +379,9 @@ impl Studio {
         self.note_selected = None;
         self.note_drag = None;
         self.clip_drag = None;
+        self.playlist_selected_clip = None;
+        self.playlist_clip_clipboard = None;
+        self.piano_cursor_step = 0;
         self.status = format!("Project loaded; missing samples: {missing}");
         Ok(())
     }
