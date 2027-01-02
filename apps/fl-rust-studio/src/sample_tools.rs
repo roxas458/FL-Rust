@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 pub(super) fn waveform(s: &Sample) -> Vec<f32> {
     let chunk = (s.frames.len() / 256).max(1);
@@ -57,6 +58,42 @@ pub(super) fn detect_transient_slices(frames: &[[f32; 2]], requested: usize) -> 
     boundaries
 }
 
+pub(super) fn write_stereo_float_wav(
+    path: &std::path::Path,
+    frames: &[[f32; 2]],
+    sample_rate: u32,
+) -> std::io::Result<()> {
+    if frames.is_empty() || sample_rate == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "WAV requires audio frames and a sample rate"));
+    }
+    let data_bytes = u32::try_from(frames.len().saturating_mul(8))
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "WAV slice is too large"))?;
+    let riff_size = 36u32.checked_add(data_bytes)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "WAV slice is too large"))?;
+    let byte_rate = sample_rate.checked_mul(8)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Unsupported sample rate"))?;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(b"RIFF")?;
+    file.write_all(&riff_size.to_le_bytes())?;
+    file.write_all(b"WAVEfmt ")?;
+    file.write_all(&16u32.to_le_bytes())?;
+    file.write_all(&3u16.to_le_bytes())?;
+    file.write_all(&2u16.to_le_bytes())?;
+    file.write_all(&sample_rate.to_le_bytes())?;
+    file.write_all(&byte_rate.to_le_bytes())?;
+    file.write_all(&8u16.to_le_bytes())?;
+    file.write_all(&32u16.to_le_bytes())?;
+    file.write_all(b"data")?;
+    file.write_all(&data_bytes.to_le_bytes())?;
+    for frame in frames {
+        for sample in frame {
+            let clean = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+            file.write_all(&clean.to_le_bytes())?;
+        }
+    }
+    file.flush()
+}
+
 pub(super) fn drum(kind: usize) -> Sample {
     let rate = 48000;
     let length = [0.35, 0.22, 0.09, 0.25][kind];
@@ -109,5 +146,20 @@ mod transient_slice_tests {
         let frames = vec![[0.0, 0.0]; 2048];
         let points = detect_transient_slices(&frames, 4);
         assert_eq!(points, [0, 512, 1024, 1536, 2048]);
+    }
+}
+
+#[cfg(test)]
+mod wav_slice_tests {
+    use super::*;
+    #[test]
+    fn writes_stereo_float_wav_that_sampler_can_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("slice.wav");
+        let frames = vec![[0.25, -0.5], [0.75, 0.125], [0.0, 0.0]];
+        write_stereo_float_wav(&path, &frames, 44100).unwrap();
+        let loaded = Sample::load(&path).unwrap();
+        assert_eq!(loaded.rate, 44100);
+        assert_eq!(loaded.frames, frames);
     }
 }
