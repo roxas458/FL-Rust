@@ -25,6 +25,7 @@ impl Studio {
         ProjectFile {
             plugins:self.plugin_manager.assignments.clone(),
             session_slots:self.session_slots,
+            session_quant: self.session_quant,
             audio: self.media.items.clone(),
             automation:self.automation.clone(),
             pre_masks: self.pre_masks.to_vec(),
@@ -171,6 +172,7 @@ impl Studio {
         }
         fl_rust_audio::plugin_host::project::validate(&p.plugins).map_err(str::to_owned)?;
         if p.session_slots.iter().flatten().flatten().any(|&i|i>=p.patterns.len()){return Err("Invalid session slot".into());}
+        if !p.session_quant.is_finite() || !(0.25..=64.0).contains(&p.session_quant) { return Err("Invalid Session launch quantization".into()); }
         if p.format_version != 1
             || !(20.0..=300.0).contains(&p.bpm)
             || p.patterns.is_empty()
@@ -325,6 +327,7 @@ impl Studio {
         self.tempo_map = p.tempo_map;
         self.plugin_manager.assignments=p.plugins;
         self.session_slots=p.session_slots;
+        self.session_quant=p.session_quant;
         self.automation=p.automation;
         self.bpm = p.bpm;
         self.refresh_timeline();
