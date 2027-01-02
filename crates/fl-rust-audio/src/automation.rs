@@ -5,10 +5,28 @@ pub enum Target {
  SynthCutoff, SynthResonance, SynthMix, SynthNoise,
  PluginParameter { destination: crate::plugin_host::project::Destination, parameter_id:u32, min:f32, max:f32 }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum CurveMode {
+ #[default]
+ Linear,
+ Hold,
+ Smooth,
+}
+impl CurveMode {
+ pub const fn label(self) -> &'static str {
+  match self { Self::Linear => "Linear", Self::Hold => "Hold", Self::Smooth => "Smooth" }
+ }
+}
 #[derive(Clone,Copy,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Point { pub beat:f64, pub value:f32 }
 #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
-pub struct Lane { pub bus:usize, pub target:Target, pub points:Vec<Point> }
+pub struct Lane {
+ pub bus:usize,
+ pub target:Target,
+ pub points:Vec<Point>,
+ #[serde(default)]
+ pub curve:CurveMode,
+}
 impl Lane {
  pub fn valid(&self)->bool {
   if self.bus>=33 || self.points.is_empty() || self.points.len()>4096 { return false; }
@@ -47,7 +65,15 @@ impl Lane {
   let i=self.points.partition_point(|p|p.beat<=beat);
   if i==0{return None;}
   let a=self.points[i-1];
-  Some(if let Some(b)=self.points.get(i){a.value+(b.value-a.value)*((beat-a.beat)/(b.beat-a.beat)).clamp(0.,1.) as f32}else{a.value})
+  Some(if let Some(b)=self.points.get(i){
+   let t=((beat-a.beat)/(b.beat-a.beat)).clamp(0.,1.) as f32;
+   let t=match self.curve {
+    CurveMode::Linear=>t,
+    CurveMode::Hold=>0.0,
+    CurveMode::Smooth=>t*t*(3.0-2.0*t),
+   };
+   a.value+(b.value-a.value)*t
+  }else{a.value})
  }
 }
 impl crate::Engine {
@@ -70,7 +96,20 @@ impl crate::Engine {
 #[cfg(test)]
 mod tests{
  use super::*;
- #[test]fn interpolation(){let l=Lane{bus:0,target:Target::Gain,points:vec![Point{beat:1.,value:0.},Point{beat:3.,value:2.}]};assert!(l.valid());assert_eq!(l.value(0.),None);assert_eq!(l.value(2.),Some(1.));assert_eq!(l.value(4.),Some(2.));}
+ #[test]fn curve_modes_have_distinct_playback_shapes(){
+  let points=vec![Point{beat:0.0,value:0.0},Point{beat:4.0,value:1.0}];
+  let make=|curve|Lane{bus:0,target:Target::Gain,points:points.clone(),curve};
+  assert_eq!(make(CurveMode::Linear).value(1.0),Some(0.25));
+  assert_eq!(make(CurveMode::Hold).value(3.9),Some(0.0));
+  assert_eq!(make(CurveMode::Smooth).value(2.0),Some(0.5));
+  assert_eq!(make(CurveMode::Smooth).value(1.0),Some(0.15625));
+ }
+ #[test]fn legacy_lane_defaults_to_linear_curve(){
+  let data=br#"{\"bus\":0,\"target\":\"Gain\",\"points\":[{\"beat\":0.0,\"value\":0.5}]}"#;
+  let lane:Lane=serde_json::from_slice(data).unwrap();
+  assert_eq!(lane.curve,CurveMode::Linear);
+ }
+ #[test]fn interpolation(){let l=Lane{bus:0,target:Target::Gain,points:vec![Point{beat:1.,value:0.},Point{beat:3.,value:2.}],curve:CurveMode::Linear};assert!(l.valid());assert_eq!(l.value(0.),None);assert_eq!(l.value(2.),Some(1.));assert_eq!(l.value(4.),Some(2.));}
 }
 
 pub(super) fn fx_at(mut fx:crate::effects::Fx,bus:usize,slot:usize,lanes:&[Lane],beat:Option<f64>)->crate::effects::Fx{
@@ -89,18 +128,18 @@ pub(super) fn synth_at(mut s:crate::synth::Synth,ch:usize,lanes:&[Lane],beat:Opt
 }
 #[cfg(test)]
 #[test] fn synth_automation_bounds(){
- let l=Lane{bus:0,target:Target::SynthCutoff,points:vec![Point{beat:0.,value:100.},Point{beat:2.,value:900.}]};
+ let l=Lane{bus:0,target:Target::SynthCutoff,points:vec![Point{beat:0.,value:100.},Point{beat:2.,value:900.}],curve:CurveMode::Linear};
  assert!(l.valid());assert_eq!(synth_at(crate::synth::Synth::default(),0,&[l],Some(1.)).cutoff,500.);
 }
 
 #[cfg(test)]
-#[test] fn point_move_preserves_order(){let mut l=Lane{bus:0,target:Target::Gain,points:vec![Point{beat:0.,value:1.},Point{beat:2.,value:1.},Point{beat:4.,value:1.}]};assert!(l.move_point(1,8.,0.5));assert!(l.valid());assert!(l.points[1].beat<4.);assert!(!l.move_point(1,1.,99.));assert!(l.valid());}
+#[test] fn point_move_preserves_order(){let mut l=Lane{bus:0,target:Target::Gain,points:vec![Point{beat:0.,value:1.},Point{beat:2.,value:1.},Point{beat:4.,value:1.}],curve:CurveMode::Linear};assert!(l.move_point(1,8.,0.5));assert!(l.valid());assert!(l.points[1].beat<4.);assert!(!l.move_point(1,1.,99.));assert!(l.valid());}
 
 #[cfg(test)]
 mod plugin_automation_tests{
  use super::*;use crate::plugin_host::project::Destination;
  #[test]fn plugin_parameter_lane_requires_matching_destination_and_range(){
-  let lane=Lane{bus:2,target:Target::PluginParameter{destination:Destination::Insert{bus:2,slot:1},parameter_id:77,min:0.0,max:1.0},points:vec![Point{beat:0.0,value:0.2},Point{beat:4.0,value:0.8}]};
+  let lane=Lane{bus:2,target:Target::PluginParameter{destination:Destination::Insert{bus:2,slot:1},parameter_id:77,min:0.0,max:1.0},points:vec![Point{beat:0.0,value:0.2},Point{beat:4.0,value:0.8}],curve:CurveMode::Linear};
   assert!(lane.valid());let mut wrong=lane.clone();wrong.bus=1;assert!(!wrong.valid());let mut out=lane.clone();out.points[0].value=1.2;assert!(!out.valid());
  }
 }
