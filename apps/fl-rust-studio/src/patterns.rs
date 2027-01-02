@@ -163,6 +163,10 @@ impl Studio {
             pattern.notes[channel] = compact;
         }
         if self.send(Command::Store(self.pattern_id, Box::new(pattern))) {
+            if !self.send(Command::SelectPattern(self.pattern_id)) {
+                self.status = "Pattern stored, but the audio queue is full; reselect the pattern to apply its new length".into();
+                return;
+            }
             self.bank[self.pattern_id] = pattern;
             self.steps = steps;
             self.pattern = pattern.triggers;
