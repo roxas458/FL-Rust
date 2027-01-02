@@ -369,16 +369,19 @@ fn apply_workspace_theme(ctx: &egui::Context, theme: usize) {
         return;
     }
     let mut style = (*ctx.style()).clone();
-    let (panel, window, accent) = if theme == 1 {
-        ([20, 24, 34], [29, 35, 49], [89, 125, 190])
-    } else {
-        ([39, 43, 48], [51, 57, 63], [100, 150, 130])
-    };
     let color = |c: [u8; 3]| egui::Color32::from_rgb(c[0], c[1], c[2]);
+    let (panel, window, accent, hover) = if theme == 1 {
+        ([15, 21, 33], [24, 31, 47], [108, 139, 218], [43, 58, 84])
+    } else {
+        ([27, 31, 37], [38, 44, 51], [104, 183, 157], [49, 65, 65])
+    };
     style.visuals.panel_fill = color(panel);
     style.visuals.window_fill = color(window);
-    style.visuals.selection.bg_fill = color(accent);
-    style.visuals.widgets.active.bg_fill = color(accent);
+    style.visuals.extreme_bg_color = color([12, 15, 21]);
+    style.visuals.selection.bg_fill = color(hover);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, color(accent));
+    style.visuals.widgets.active.bg_fill = color(hover);
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, color(accent));
     ctx.set_style(style);
 }
 
