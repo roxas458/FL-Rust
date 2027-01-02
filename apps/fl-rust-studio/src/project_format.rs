@@ -1,4 +1,6 @@
 use super::*;
+
+fn default_session_quant() -> f64 { 4.0 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ProjectPattern {
     pub(super) steps: usize,
@@ -11,6 +13,8 @@ pub(super) struct ProjectFile {
     pub(super) plugins: Vec<fl_rust_audio::plugin_host::project::Assignment>,
     #[serde(default)]
     pub(super) session_slots: [[Option<usize>;8];8],
+    #[serde(default = "default_session_quant")]
+    pub(super) session_quant: f64,
     #[serde(default)]
     pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
     #[serde(default)]
@@ -62,6 +66,7 @@ impl ProjectFile {
         ProjectFile {
             plugins:vec![],
             session_slots:[[None;8];8],
+            session_quant: 4.0,
             audio: vec![],
             automation:vec![],
             pre_masks: Vec::new(),
