@@ -112,6 +112,63 @@ impl Studio {
                     self.synth_open = !self.synth_open;
                 }
                 ui.separator();
+                ui.menu_button("Workspace", |ui| {
+                    ui.label(egui::RichText::new("LAYOUT PRESETS").small().strong());
+                    if ui.button("Arrangement").clicked() {
+                        self.browser = true;
+                        self.playlist = true;
+                        self.workspace_tab = 0;
+                        self.rack_open = false;
+                        self.piano_open = false;
+                        self.mixer_open = false;
+                        self.rack_docked = false;
+                        self.piano_docked = false;
+                        self.mixer_docked = false;
+                        ui.close_menu();
+                    }
+                    if ui.button("Beatmaking").clicked() {
+                        self.browser = true;
+                        self.playlist = true;
+                        self.rack_open = true;
+                        self.rack_docked = true;
+                        self.piano_open = true;
+                        self.piano_docked = true;
+                        self.mixer_open = false;
+                        self.mixer_docked = false;
+                        self.workspace_tab = 1;
+                        ui.close_menu();
+                    }
+                    if ui.button("Piano editing").clicked() {
+                        self.browser = true;
+                        self.rack_open = false;
+                        self.piano_open = true;
+                        self.piano_docked = true;
+                        self.mixer_open = false;
+                        self.mixer_docked = false;
+                        self.workspace_tab = 1;
+                        ui.close_menu();
+                    }
+                    if ui.button("Mixing").clicked() {
+                        self.browser = false;
+                        self.rack_open = false;
+                        self.piano_open = false;
+                        self.mixer_open = true;
+                        self.mixer_docked = true;
+                        self.workspace_tab = 2;
+                        ui.close_menu();
+                    }
+                    if ui.button("Floating windows").clicked() {
+                        self.browser = true;
+                        self.rack_open = true;
+                        self.piano_open = true;
+                        self.mixer_open = true;
+                        self.rack_docked = false;
+                        self.piano_docked = false;
+                        self.mixer_docked = false;
+                        self.workspace_tab = 0;
+                        ui.close_menu();
+                    }
+                });
                 let mut selected = self.pattern_id;
                 egui::ComboBox::from_id_salt("transport_pattern")
                     .selected_text(&self.pattern_names[self.pattern_id])
