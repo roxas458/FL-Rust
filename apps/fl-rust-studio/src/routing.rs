@@ -36,7 +36,7 @@ impl Studio {
         if from >= 32 {
             return;
         }
-        ui.collapsing(tr(ru, "Mixer sends", "Посылы микшера"), |ui| {
+        egui::CollapsingHeader::new(tr(ru, "Mixer sends", "Посылы микшера")).default_open(true).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr(ru, "Name", "Название"));
                 let old = self.bus_names[from].clone();
