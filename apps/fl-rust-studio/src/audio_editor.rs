@@ -3,7 +3,8 @@ use fl_rust_audio::editing::{self, Operation};
 #[derive(Default)]
 pub(super) struct AudioEditor {
     pub open: bool,
-    sample: Option<Sample>,
+    pub(super) sample: Option<Sample>,
+    pub(super) slice_points: Vec<usize>,
     selection: [usize; 2],
     peaks: Vec<f32>,
     undo: Vec<Vec<[f32;2]>>,
@@ -30,6 +31,7 @@ impl AudioEditor {
     }
     fn refresh(&mut self) {
         self.spectrum.clear();
+        self.slice_points.clear();
         self.peaks = self.sample.as_ref().map(waveform).unwrap_or_default();
     }
 }
@@ -55,6 +57,8 @@ impl Studio {
             }
         }
         let mut open = self.audio_editor.open;
+        let mut detect_request: Option<(usize, usize, usize)> = None;
+        let mut send_slices = false;
         if !open { return; }
         egui::Window::new("Audio Editor").open(&mut open).default_width(650.0).show(ctx, |ui| {
             if self.audio_editor.pending.is_some(){
@@ -96,6 +100,13 @@ impl Studio {
             let (a,b) = (a.min(b),a.max(b));
             let x = |i: usize| r.left()+r.width()*i as f32/n.max(1) as f32;
             p.rect_filled(egui::Rect::from_min_max(egui::pos2(x(a),r.top()),egui::pos2(x(b),r.bottom())),0.0,egui::Color32::from_rgba_unmultiplied(100,160,230,65));
+            for marker in self.audio_editor.slice_points.iter().copied().skip(1).take(self.audio_editor.slice_points.len().saturating_sub(2)) {
+                let marker_x = x(marker);
+                p.line_segment(
+                    [egui::pos2(marker_x, r.top()), egui::pos2(marker_x, r.bottom())],
+                    egui::Stroke::new(1.5, egui::Color32::from_rgb(235, 146, 70)),
+                );
+            }
             if ui.button("Select all").clicked() { self.audio_editor.selection = [0,n]; }
             let mut op = None;
             let mut action=0;
@@ -143,6 +154,22 @@ impl Studio {
             }
             if action!=0{return;}
             let e=&mut self.audio_editor;
+            ui.separator();
+            ui.collapsing("Transient slicer", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::Slider::new(&mut self.sample_slice_count, 2..=16).text("Target slices"));
+                    if ui.button("Detect transients").clicked() {
+                        detect_request = Some((a, b, self.sample_slice_count));
+                    }
+                    if ui.add_enabled(e.slice_points.len() >= 3, egui::Button::new("Send slices to Channel Rack…")).clicked() {
+                        send_slices = true;
+                    }
+                    if ui.add_enabled(!e.slice_points.is_empty(), egui::Button::new("Clear markers")).clicked() {
+                        e.slice_points.clear();
+                    }
+                });
+                ui.small(format!("{} slice points · select a range first or use the entire sample", e.slice_points.len().saturating_sub(2)));
+            });
             if e.stretch_percent==0. {e.stretch_percent=100.;}
             let mut transform=false;
             let mut warp_now=false;
@@ -226,6 +253,106 @@ impl Studio {
                 }
             }
         });
+        if let Some((selection_start, selection_end, count)) = detect_request {
+            if let Some(sample) = self.audio_editor.sample.as_ref() {
+                let (start, end) = if selection_end > selection_start {
+                    (selection_start.min(sample.frames.len()), selection_end.min(sample.frames.len()))
+                } else {
+                    (0, sample.frames.len())
+                };
+                if start < end {
+                    let points = sample_tools::detect_transient_slices(&sample.frames[start..end], count)
+                        .into_iter()
+                        .map(|point| point + start)
+                        .collect::<Vec<_>>();
+                    self.audio_editor.slice_points = points;
+                    self.status = format!("Detected {} transient slices", self.audio_editor.slice_points.len().saturating_sub(1));
+                }
+            }
+        }
+        if send_slices {
+            self.slice_audio_editor_into_rack();
+        }
         self.audio_editor.open = open;
+    }
+
+    pub(super) fn slice_audio_editor_into_rack(&mut self) {
+        let Some(sample) = self.audio_editor.sample.as_ref() else {
+            self.status = "Open an audio file before slicing".into();
+            return;
+        };
+        let points = self.audio_editor.slice_points.clone();
+        let rate = sample.rate;
+        let slices = points.windows(2)
+            .filter_map(|pair| {
+                let start = pair[0].min(sample.frames.len());
+                let end = pair[1].min(sample.frames.len());
+                (end > start).then(|| (start, end, sample.frames[start..end].to_vec()))
+            })
+            .collect::<Vec<_>>();
+        if slices.is_empty() {
+            self.status = "Detect transient markers before sending slices".into();
+            return;
+        }
+        let free_channels = self.active.iter().enumerate()
+            .filter_map(|(channel, active)| (!*active).then_some(channel))
+            .take(slices.len())
+            .collect::<Vec<_>>();
+        if free_channels.len() < slices.len() {
+            self.status = format!("Need {} free Channel Rack slots; {} available", slices.len(), free_channels.len());
+            return;
+        }
+        let Some(parent) = rfd::FileDialog::new()
+            .set_title("Choose a folder for persistent sampler slices")
+            .pick_folder()
+        else {
+            return;
+        };
+        let mut directory = parent.join("FLRust_Slices");
+        let mut suffix = 2usize;
+        while directory.exists() {
+            directory = parent.join(format!("FLRust_Slices_{suffix:02}"));
+            suffix += 1;
+        }
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            self.status = format!("Cannot create slice folder: {error}");
+            return;
+        }
+        let target_bus = self.routing[self.selected.min(31)];
+        let mut loaded = 0usize;
+        for (index, ((start, end, frames), channel)) in slices.into_iter().zip(free_channels).enumerate() {
+            let path = directory.join(format!("Slice_{:02}.wav", index + 1));
+            if let Err(error) = sample_tools::write_stereo_float_wav(&path, &frames, rate) {
+                self.status = format!("Could not write slice {}: {error}", index + 1);
+                break;
+            }
+            if !self.send(Command::Active(channel, true)) {
+                self.status = "Audio command queue is full; slice import stopped".into();
+                break;
+            }
+            self.active[channel] = true;
+            self.pattern[channel] = [false; 64];
+            self.muted[channel] = false;
+            self.solo[channel] = false;
+            self.notes[channel].clear();
+            self.synths[channel] = None;
+            self.settings[channel] = SamplerSettings::default();
+            self.pitch[channel] = 0.0;
+            self.gain[channel] = 0.15;
+            self.pan[channel] = 0.0;
+            if self.send(Command::Route(channel, target_bus)) {
+                self.routing[channel] = target_bus;
+            }
+            self.load_sample(channel, path);
+            if self.sample_paths[channel].is_some() {
+                self.selected = channel;
+                loaded += 1;
+            }
+            let _ = (start, end);
+        }
+        self.rack_open = true;
+        if loaded > 0 {
+            self.status = format!("Loaded {loaded} persistent sampler slices from {}", directory.display());
+        }
     }
 }
