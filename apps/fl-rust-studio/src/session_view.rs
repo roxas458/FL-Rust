@@ -426,12 +426,18 @@ impl Studio{
        if (parameter.max-parameter.min).abs()<f64::EPSILON{ui.label(format!("{}: {}",parameter.name,parameter.default));continue;}
        let old=set.values[index];
        let mut value=old.clamp(parameter.min,parameter.max);
-       let mut slider=egui::Slider::new(&mut value,parameter.min..=parameter.max).text(parameter.name.as_str());
-       if parameter.flags&1!=0{slider=slider.step_by(1.0);}
        ui.horizontal(|ui|{
-        if ui.add(slider).changed(){if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,value){set.values[index]=value;changes.push((target,event,index,old,parameter.id,value));}}
+        let mut slider=egui::Slider::new(&mut value,parameter.min..=parameter.max).text(parameter.name.as_str());
+        if parameter.flags&1!=0{slider=slider.step_by(1.0);}
+        if ui.add(slider).changed(){
+         let updated=value;
+         if let Some(event)=fl_rust_audio::plugin_host::clap::AutomationEvent::new(0,parameter,updated){
+          set.values[index]=updated;changes.push((target,event,index,old,parameter.id,updated));
+         }
+        }
         let min=parameter.min as f32;let max=parameter.max as f32;
-        if min.is_finite()&&max.is_finite()&&min<max&&ui.small_button("A").on_hover_text("Create an automation lane for this plugin parameter").clicked(){automation_add.push((target,parameter.id,min,max,value as f32));}
+        let current=value as f32;
+        if min.is_finite()&&max.is_finite()&&min<max&&ui.small_button("A").on_hover_text("Create an automation lane for this plugin parameter").clicked(){automation_add.push((target,parameter.id,min,max,current));}
        });
       }
      });
