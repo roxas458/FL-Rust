@@ -84,6 +84,13 @@ impl Studio {
                         )
                         .changed();
                 }
+                ui.label(egui::RichText::new("3-BAND EQ RESPONSE").small().strong());
+                changed |= mixer_eq_graph(ui, &mut strip.eq);
+                ui.horizontal(|ui| {
+                    for (label, value) in ["LOW", "MID", "HIGH"].into_iter().zip(strip.eq.iter()) {
+                        ui.label(format!("{label} {value:+.1} dB"));
+                    }
+                });
                 for slot in 0..10 {
                     if ui
                         .add(
@@ -266,3 +273,86 @@ impl Studio {
         }
     }
 }
+
+fn mixer_eq_graph(ui: &mut egui::Ui, values: &mut [f32; 3]) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(120.0), 112.0),
+        egui::Sense::click_and_drag(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5.0, egui::Color32::from_rgb(17, 23, 31));
+    let y_for = |db: f32| rect.bottom() - ((db + 12.0) / 24.0).clamp(0.0, 1.0) * (rect.height() - 20.0) - 10.0;
+    for db in [-12.0_f32, -6.0, 0.0, 6.0, 12.0] {
+        let y = y_for(db);
+        painter.line_segment(
+            [egui::pos2(rect.left() + 8.0, y), egui::pos2(rect.right() - 8.0, y)],
+            egui::Stroke::new(if db == 0.0 { 1.2 } else { 0.5 }, if db == 0.0 { egui::Color32::from_gray(105) } else { egui::Color32::from_gray(48) }),
+        );
+    }
+    let xs = [rect.left() + rect.width() * 0.2, rect.center().x, rect.left() + rect.width() * 0.8];
+    let ys = values.map(y_for);
+    let mut previous = egui::pos2(rect.left() + 8.0, y_for(values[0]));
+    for index in 0..3 {
+        let current = egui::pos2(xs[index], ys[index]);
+        painter.line_segment([previous, current], egui::Stroke::new(2.0, egui::Color32::from_rgb(99, 194, 164)));
+        previous = current;
+    }
+    painter.line_segment(
+        [previous, egui::pos2(rect.right() - 8.0, y_for(values[2]))],
+        egui::Stroke::new(2.0, egui::Color32::from_rgb(99, 194, 164)),
+    );
+    let labels = ["LOW", "MID", "HIGH"];
+    for index in 0..3 {
+        let center = egui::pos2(xs[index], ys[index]);
+        painter.circle_filled(center, 6.0, egui::Color32::from_rgb(235, 146, 70));
+        painter.circle_stroke(center, 6.0, egui::Stroke::new(1.0, egui::Color32::WHITE));
+        painter.text(
+            egui::pos2(xs[index], rect.bottom() - 2.0),
+            egui::Align2::CENTER_BOTTOM,
+            labels[index],
+            egui::FontId::proportional(8.0),
+            egui::Color32::from_gray(170),
+        );
+    }
+
+    let drag_id = response.id.with("eq_band_drag");
+    if response.drag_started() {
+        let origin = ui.input(|input| input.pointer.press_origin()).unwrap_or(rect.center());
+        let nearest = (0..3).min_by(|a, b| {
+            egui::pos2(xs[*a], ys[*a]).distance(origin)
+                .total_cmp(&egui::pos2(xs[*b], ys[*b]).distance(origin))
+        });
+        ui.data_mut(|data| {
+            data.remove::<usize>(drag_id);
+            if let Some(index) = nearest.filter(|index| egui::pos2(xs[*index], ys[*index]).distance(origin) <= 24.0) {
+                data.insert_temp(drag_id, index);
+            }
+        });
+    }
+    let old = *values;
+    if response.dragged() {
+        if let (Some(index), Some(pointer)) = (
+            ui.data(|data| data.get_temp::<usize>(drag_id)),
+            response.interact_pointer_pos(),
+        ) {
+            values[index] = (((rect.bottom() - 10.0 - pointer.y) / (rect.height() - 20.0)) * 24.0 - 12.0)
+                .clamp(-12.0, 12.0);
+        }
+    }
+    if response.drag_stopped() {
+        ui.data_mut(|data| data.remove::<usize>(drag_id));
+    }
+    if response.double_clicked() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            if let Some(index) = (0..3).min_by(|a, b| {
+                egui::pos2(xs[*a], ys[*a]).distance(pointer)
+                    .total_cmp(&egui::pos2(xs[*b], ys[*b]).distance(pointer))
+            }).filter(|index| egui::pos2(xs[*index], ys[*index]).distance(pointer) <= 24.0) {
+                values[index] = 0.0;
+            }
+        }
+    }
+    response.on_hover_text("Drag the LOW, MID and HIGH control points. Double-click a point to reset its band.");
+    *values != old
+}
+
