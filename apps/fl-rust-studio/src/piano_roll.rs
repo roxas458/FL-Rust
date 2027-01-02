@@ -120,6 +120,36 @@ impl Studio {
                 }
                 self.commit_notes(ch, notes);
             }
+            if ui.button("Quick chop").on_hover_text("Split selected notes at the current Piano Roll snap; with no selection, split all notes").clicked() {
+                let indices = if self.multi_channel == ch && !self.multi.is_empty() {
+                    self.multi.clone()
+                } else {
+                    self.note_selected.filter(|(channel, _)| *channel == ch).map(|(_, index)| vec![index]).unwrap_or_default()
+                };
+                let (notes, selected) = piano_tools::quick_chop(&self.notes[ch], &indices, self.piano_snap);
+                if notes != self.notes[ch] {
+                    self.commit_notes(ch, notes);
+                    self.multi = selected;
+                    self.multi_channel = ch;
+                    self.note_selected = self.multi.first().copied().map(|i| (ch, i));
+                    self.status = format!("Chopped notes into {} slices", self.multi.len());
+                }
+            }
+            if ui.button("Glue").on_hover_text("Join touching or overlapping notes of the same pitch").clicked() {
+                let indices = if self.multi_channel == ch && !self.multi.is_empty() {
+                    self.multi.clone()
+                } else {
+                    self.note_selected.filter(|(channel, _)| *channel == ch).map(|(_, index)| vec![index]).unwrap_or_default()
+                };
+                let (notes, selected) = piano_tools::glue_notes(&self.notes[ch], &indices);
+                if notes != self.notes[ch] {
+                    self.commit_notes(ch, notes);
+                    self.multi = selected;
+                    self.multi_channel = ch;
+                    self.note_selected = self.multi.first().copied().map(|i| (ch, i));
+                    self.status = format!("Glued notes · {} selected", self.multi.len());
+                }
+            }
             if ui.button("Fit to scale").clicked() {
                 let mut notes = self.notes[ch].clone();
                 for &i in &self.multi {
