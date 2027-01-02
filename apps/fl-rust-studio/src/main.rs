@@ -187,6 +187,7 @@ fn main() -> eframe::Result {
                     studio.piano_max = p.piano_max;
                     studio.rack_pin = p.rack_pin;
                     studio.mixer_pin = p.mixer_pin;
+                    studio.browser_favorites = p.browser_favorites;
                     studio.folder = p.folder.filter(|p| p.is_dir());
                     studio.zoom = p.zoom.clamp(0.8, 1.6);
                     studio.low_performance = p.low;
@@ -276,6 +277,8 @@ struct Workspace {
     rack_pin: bool,
     #[serde(default)]
     mixer_pin: bool,
+    #[serde(default)]
+    browser_favorites: Vec<std::path::PathBuf>,
     folder: Option<std::path::PathBuf>,
     zoom: f32,
     low: bool,
