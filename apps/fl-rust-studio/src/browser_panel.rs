@@ -104,7 +104,7 @@ impl Studio {
                             }
                             ui.horizontal(|ui| {
                                 let response = ui.add_sized(
-                                    [ui.available_width().saturating_sub(74.0).max(70.0), 24.0],
+                                    [(ui.available_width() - 74.0).max(70.0), 24.0],
                                     egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click()),
                                 );
                                 if response.clicked() { preview = Some(path.clone()); }
