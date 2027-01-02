@@ -1,5 +1,28 @@
 # FL-Rust changelog
 
+## 0.14.0 — Precision Piano Roll, Arrangement zoom and Inspector
+
+### Piano Roll
+- The Select tool can move selected notes directly; dragging empty space still creates a marquee selection.
+- Dragging a note's right edge resizes its length. The resize grip is easier to see and hit.
+- Added a visible Cut action alongside Copy and Paste.
+- Added compact zoom in/out and Fit controls.
+- Ctrl/Cmd + mouse wheel zooms around the pointer.
+- Selected-note pitch, start, length and velocity can be edited in the right Inspector.
+
+### Playlist
+- Ctrl/Cmd + mouse wheel zooms the Arrangement timeline.
+- Added zoom-step controls beside the timeline zoom slider.
+- Selected clips now show prominent left and right trim grips with a larger edge hit target.
+- Left-edge source cropping and right-edge duration resizing remain non-destructive to the source pattern.
+
+### Workspace
+- Reworked the right Inspector into a scrollable context panel.
+- Added a persistent project overview with pattern length, note count, active channels, tempo, patterns and clips.
+- Selected clip, pattern and channel tools are expanded by default.
+- Updated the Cargo workspace/lockfile and README version to 0.14.0.
+
+
 ## 0.13.0 — Piano Roll workflow, Arrangement clip editing and Inspector
 
 - Add independent pattern-clip length/source-offset fields with serde defaults so older project files continue to load.
