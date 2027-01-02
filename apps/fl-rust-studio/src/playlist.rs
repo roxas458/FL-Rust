@@ -28,7 +28,8 @@ impl Studio {
         ui.horizontal_wrapped(|ui| {
             ui.label("Draw / Move / Trim")
                 .on_hover_text("Drag a clip body to move it. Drag either edge to resize or crop. Ctrl + mouse wheel zooms around the timeline; double-click opens Piano Roll.");
-            ui.small("Ctrl + wheel: timeline zoom · drag left/right clip edge: crop / resize");
+            ui.small("Ctrl + wheel: zoom · Alt + drag: fine movement · drag clip edges: trim / resize");
+            if ui.small_button("Split at playhead").on_hover_text("Split the selected clip at the current song playhead").clicked() { self.split_selected_clip_at_playhead(); }
             if ui.small_button("Duplicate clip").clicked() { self.duplicate_selected_clip(); }
             if ui.small_button("Copy").clicked() { self.copy_selected_clip(); }
             if ui.small_button("Paste").clicked() { self.paste_playlist_clip(); }
@@ -374,9 +375,14 @@ impl Studio {
                         self.playlist_selected_clip = Some(i);
                         self.choose_pattern(clips[i].pattern);
                     } else if clips.len() < 128 {
+                        let snap = if ui.input(|input| input.modifiers.alt) {
+                            1
+                        } else {
+                            self.playlist_snap.max(1)
+                        };
                         clips.push(Clip {
                             pattern: self.pattern_id,
-                            start: step / self.playlist_snap * self.playlist_snap,
+                            start: step / snap * snap,
                             track,
                             length: 0,
                             offset: 0,
@@ -396,7 +402,11 @@ impl Studio {
                 if response.dragged() {
                     if let Some((i, c, origin, mode)) = self.clip_drag {
                         if i < clips.len() {
-                            let snap = self.playlist_snap.max(1) as i32;
+                            let snap = if ui.input(|input| input.modifiers.alt) {
+                                1
+                            } else {
+                                self.playlist_snap.max(1)
+                            } as i32;
                             let dx = ((pos.x - origin.x) / w / snap as f32).round() as i32 * snap;
                             if mode == 1 {
                                 clips[i] = patterns::resize_clip_right(c, dx, self.bank[c.pattern].steps);
