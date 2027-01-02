@@ -1,5 +1,16 @@
 # FL-Rust changelog
 
+## Arrangement and MIDI editing upgrade
+
+- Add Playlist clip selection with Duplicate, Copy, Paste and Delete controls plus matching keyboard shortcuts.
+- Expand Playlist snap choices to step, eighth-note, beat, half-bar and bar.
+- Highlight selected arrangement clips and select newly created or duplicated clips.
+- Fix grouped MIDI note movement by clamping the group delta against every selected note, independent of selection order.
+- Make Piano Roll copy/cut/paste use relative note positions and a clickable insertion step; pasted notes are selected and repeated paste advances the insertion point.
+- Add Ctrl+A, Ctrl+X, Ctrl+V, Ctrl+D and Delete/Backspace MIDI editing shortcuts.
+- Add scale fitting, octave transpose, pitch inversion and strum note operations.
+- Add regression tests for group movement, note clipboard placement, scale fitting and MIDI bounds.
+
 ## Pattern workflow and Piano Roll improvements
 
 - Single-click a Playlist pattern clip to select its pattern; double-click it to open Piano Roll for that exact pattern.

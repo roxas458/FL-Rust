@@ -40,7 +40,7 @@ use piano_tools::{in_scale, quantize_step};
 mod browser;
 use browser::browser_tree;
 mod piano_editing;
-use piano_editing::move_group;
+use piano_editing::{copy_note_selection, move_group, paste_note_clipboard};
 mod audio_runtime;
 mod sample_tools;
 use audio_runtime::audio;

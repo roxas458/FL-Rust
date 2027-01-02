@@ -1,5 +1,5 @@
 name: FL Rust Studio native build
-run-name: FL Rust Studio — pattern workflow and Piano Roll verification (${{ github.ref_name }})
+run-name: FL Rust Studio — arrangement and MIDI workflow verification (${{ github.ref_name }})
 on:
   workflow_dispatch:
   push:

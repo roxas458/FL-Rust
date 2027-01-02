@@ -1,6 +1,7 @@
 use super::*;
 impl Studio {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        let piano_active = self.piano_open && (!self.piano_docked || self.workspace_tab == 1);
         if !ctx.wants_keyboard_input() {
             if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) {
                 self.new_project();
@@ -17,12 +18,12 @@ impl Studio {
             if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Y)) {
                 self.history(true);
             }
-            if self.piano_open && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
+            if piano_active && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
                 self.multi = (0..self.notes[self.selected].len()).collect();
                 self.multi_channel = self.selected;
                 self.note_selected = None;
             }
-            if self.piano_open && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C)) {
+            if piano_active && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C)) {
                 let indices: Vec<usize> = if self.multi_channel == self.selected && !self.multi.is_empty() {
                     self.multi.clone()
                 } else { self.note_selected.filter(|(channel, _)| *channel == self.selected).map(|(_, index)| vec![index]).unwrap_or_default() };
@@ -32,7 +33,7 @@ impl Studio {
                         .map(|note| note.step + note.length).max().unwrap_or(0).min(self.steps.saturating_sub(1));
                 }
             }
-            if self.piano_open && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::X)) {
+            if piano_active && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::X)) {
                 let indices: Vec<usize> = if self.multi_channel == self.selected && !self.multi.is_empty() {
                     self.multi.clone()
                 } else { self.note_selected.filter(|(channel, _)| *channel == self.selected).map(|(_, index)| vec![index]).unwrap_or_default() };
@@ -44,7 +45,7 @@ impl Studio {
                 self.multi.clear();
                 self.note_selected = None;
             }
-            if self.piano_open && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V)) {
+            if piano_active && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V)) {
                 let ch = self.selected;
                 let (notes, added, next_anchor) = paste_note_clipboard(&self.notes[ch], &self.clipboard, self.piano_cursor_step, self.steps);
                 if !added.is_empty() {
@@ -55,11 +56,14 @@ impl Studio {
                     self.note_selected = None;
                 }
             }
-            if self.piano_open && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::D)) {
+            if piano_active && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::D)) {
                 let ch = self.selected;
-                if !self.multi.is_empty() {
-                    self.clipboard = copy_note_selection(&self.notes[ch], &self.multi);
-                    self.piano_cursor_step = self.multi.iter().filter_map(|&i| self.notes[ch].get(i))
+                let indices: Vec<usize> = if self.multi_channel == ch && !self.multi.is_empty() {
+                    self.multi.clone()
+                } else { self.note_selected.filter(|(channel, _)| *channel == ch).map(|(_, index)| vec![index]).unwrap_or_default() };
+                if !indices.is_empty() {
+                    self.clipboard = copy_note_selection(&self.notes[ch], &indices);
+                    self.piano_cursor_step = indices.iter().filter_map(|&i| self.notes[ch].get(i))
                         .map(|note| note.step + note.length).max().unwrap_or(self.piano_cursor_step).min(self.steps.saturating_sub(1));
                 }
                 let (notes, added, next_anchor) = paste_note_clipboard(&self.notes[ch], &self.clipboard, self.piano_cursor_step, self.steps);
@@ -71,7 +75,7 @@ impl Studio {
                     self.note_selected = None;
                 }
             }
-            if self.piano_open && ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
+            if piano_active && ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
                 if !self.multi.is_empty() {
                     let removed: std::collections::HashSet<usize> = self.multi.iter().copied().collect();
                     let notes = self.notes[self.selected].iter().enumerate()
@@ -101,7 +105,7 @@ impl Studio {
                     self.transport_playing = true;
                 }
             }
-            if !self.piano_open && self.workspace_tab == 0 {
+            if !piano_active && self.workspace_tab == 0 {
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::D)) { self.duplicate_selected_clip(); }
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C)) { self.copy_selected_clip(); }
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V)) { self.paste_playlist_clip(); }
