@@ -162,6 +162,13 @@ impl Studio {
                     if !self.active[ch] {
                         continue;
                     }
+                    egui::Frame::group(ui.style())
+                        .fill(if self.selected == ch {
+                            egui::Color32::from_rgb(35, 44, 58)
+                        } else {
+                            egui::Color32::from_rgb(25, 31, 41)
+                        })
+                        .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let channel_color = if self.synths[ch].is_some() {
                             egui::Color32::from_rgb(112, 180, 220)
@@ -229,6 +236,9 @@ impl Studio {
                             self.solo[ch] = solo;
                         }
                         for step in 0..self.steps {
+                            if step > 0 && step % 4 == 0 {
+                                ui.add_space(4.0);
+                            }
                             let active = self.pattern[ch][step];
                             let color = if current == step as u32 + 1 {
                                 egui::Color32::from_rgb(190, 130, 45)
@@ -263,6 +273,7 @@ impl Studio {
                         {
                             self.pan[ch] = pan;
                         }
+                    });
                     });
                 }
             });
