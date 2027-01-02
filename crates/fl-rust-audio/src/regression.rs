@@ -210,6 +210,8 @@ mod arrangement_tests {
             pattern: 1,
             start: 0,
             track: 0,
+            length: 0,
+            offset: 0,
         });
         assert!(e.set_arrangement(clips));
         e.set_song(true);
