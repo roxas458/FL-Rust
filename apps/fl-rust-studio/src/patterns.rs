@@ -7,6 +7,28 @@ pub(super) fn resize_clip_right(mut clip: Clip, delta: i32, pattern_steps: usize
     clip
 }
 
+pub(super) fn split_clip_at(
+    clip: Clip,
+    split_step: usize,
+    pattern_steps: usize,
+) -> Option<(Clip, Clip)> {
+    if pattern_steps == 0 || split_step <= clip.start {
+        return None;
+    }
+    let current_length = clip.effective_length(pattern_steps);
+    let left_length = split_step.checked_sub(clip.start)?;
+    if left_length >= current_length {
+        return None;
+    }
+    let mut left = clip;
+    left.length = left_length;
+    let mut right = clip;
+    right.start = split_step;
+    right.offset = (clip.offset + left_length) % pattern_steps;
+    right.length = current_length - left_length;
+    Some((left, right))
+}
+
 pub(super) fn trim_clip_left(mut clip: Clip, delta: i32, pattern_steps: usize) -> Clip {
     if pattern_steps == 0 { return clip; }
     let current = clip.effective_length(pattern_steps);
@@ -144,6 +166,37 @@ impl Studio {
             self.record_edit(Edit::Arrangement(old, self.clips.clone()));
         }
     }
+    pub(super) fn split_selected_clip_at_playhead(&mut self) {
+        let Some(index) = self.playlist_selected_clip.filter(|&i| i < self.clips.len()) else {
+            self.status = "Select an Arrangement clip first".into();
+            return;
+        };
+        if !self.transport_playing {
+            self.status = "Start playback to split at the playhead".into();
+            return;
+        }
+        let clip = self.clips[index];
+        let playhead = (f32::from_bits(self.meter.beat.load(Ordering::Relaxed)) * 4.0)
+            .floor().max(0.0) as usize;
+        let pattern_steps = self.bank[clip.pattern].steps;
+        let Some((left, right)) = split_clip_at(clip, playhead, pattern_steps) else {
+            self.status = "Move the playhead inside the selected clip to split it".into();
+            return;
+        };
+        if self.clips.len() >= 128 {
+            self.status = "Playlist clip limit: 128".into();
+            return;
+        }
+        let mut next = self.clips.clone();
+        next[index] = left;
+        next.insert(index + 1, right);
+        self.commit_clips(next);
+        if self.clips.get(index) == Some(&left) && self.clips.get(index + 1) == Some(&right) {
+            self.playlist_selected_clip = Some(index + 1);
+            self.status = "Split clip at playhead".into();
+        }
+    }
+
     pub(super) fn selected_clip_length(&self, clip: Clip) -> usize {
         self.bank.get(clip.pattern).map_or(16, |pattern| clip.effective_length(pattern.steps))
     }
@@ -251,6 +304,25 @@ impl Studio {
 mod clip_trim_tests {
     use super::*;
     fn clip() -> Clip { Clip { pattern: 0, start: 32, track: 1, length: 16, offset: 4 } }
+    #[test]
+    fn split_preserves_source_offset_and_total_visible_length() {
+        let original = clip();
+        let (left, right) = split_clip_at(original, 40, 16).unwrap();
+        assert_eq!(left.start, 32);
+        assert_eq!(left.length, 8);
+        assert_eq!(left.offset, 4);
+        assert_eq!(right.start, 40);
+        assert_eq!(right.length, 8);
+        assert_eq!(right.offset, 12);
+        assert_eq!(left.length + right.length, original.effective_length(16));
+    }
+    #[test]
+    fn split_rejects_clip_edges_and_outside_positions() {
+        let original = clip();
+        assert!(split_clip_at(original, 32, 16).is_none());
+        assert!(split_clip_at(original, 48, 16).is_none());
+        assert!(split_clip_at(original, 24, 16).is_none());
+    }
     #[test]
     fn right_edge_resizes_without_changing_source_offset() {
         let grown = resize_clip_right(clip(), 8, 16);
