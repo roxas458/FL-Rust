@@ -8,6 +8,7 @@ pub(super) fn browser_tree(
     load: &mut Option<std::path::PathBuf>,
     preview: &mut Option<std::path::PathBuf>,
     cache: &mut BrowserCache,
+    favorites: &mut Vec<std::path::PathBuf>,
 ) {
     if depth > 16 {
         return;
@@ -53,21 +54,35 @@ pub(super) fn browser_tree(
                 .default_open(!search.is_empty() && depth < 2)
                 .id_salt(path)
                 .show(ui, |ui| {
-                    browser_tree(ui, path, search, depth + 1, load, preview, cache)
+                    browser_tree(ui, path, search, depth + 1, load, preview, cache, favorites)
                 });
         } else if lower.contains(search) {
-            let response =
-                ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));
-            if response.clicked() {
-                *preview = Some(path.clone());
-            }
-            if response.double_clicked() {
-                *preview = None;
-                *load = Some(path.clone());
-            }
-            if response.drag_started() {
-                response.dnd_set_drag_payload(path.clone());
-            }
+            let response = ui.horizontal(|ui| {
+                let response =
+                    ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));
+                if response.clicked() {
+                    *preview = Some(path.clone());
+                }
+                if response.double_clicked() {
+                    *preview = None;
+                    *load = Some(path.clone());
+                }
+                if response.drag_started() {
+                    response.dnd_set_drag_payload(path.clone());
+                }
+                let starred = favorites.contains(path);
+                if ui.small_button(if starred { "★" } else { "☆" })
+                    .on_hover_text(if starred { "Remove from favorites" } else { "Add to favorites" })
+                    .clicked()
+                {
+                    if starred {
+                        favorites.retain(|favorite| favorite != path);
+                    } else {
+                        favorites.push(path.clone());
+                    }
+                }
+                response
+            }).inner;
             response.context_menu(|ui| {
                 if ui.button("Preview audio").clicked() {
                     *preview = Some(path.clone());
@@ -75,6 +90,15 @@ pub(super) fn browser_tree(
                 }
                 if ui.button("Load into selected channel").clicked() {
                     *load = Some(path.clone());
+                    ui.close_menu();
+                }
+                if favorites.contains(path) {
+                    if ui.button("Remove from favorites").clicked() {
+                        favorites.retain(|favorite| favorite != path);
+                        ui.close_menu();
+                    }
+                } else if ui.button("Add to favorites").clicked() {
+                    favorites.push(path.clone());
                     ui.close_menu();
                 }
             });
